@@ -631,6 +631,16 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
     serviceCalls++;
     if (url.pathname === "/settings")
       return route.fulfill({ json: { values: {} } });
+    if (url.pathname === "/hlsv2/probe")
+      return route.fulfill({
+        json: {
+          format: { name: "webm" },
+          streams: [
+            { track: "audio", codec: "opus" },
+            { track: "video", codec: "vp9" },
+          ],
+        },
+      });
     paths.push(url.pathname);
     if (url.pathname.endsWith("/0"))
       expect(url.searchParams.getAll("tr")).toEqual(trackers);
@@ -858,4 +868,117 @@ test("media relay rejects unknown sources, tracks and invalid byte ranges", asyn
       })
     ).status(),
   ).toBe(416);
+});
+
+test("overlay controls change audio, captions, playback speed and framing", async ({
+  page,
+}) => {
+  await catalog(page);
+  await button(page, "Vlastní video").click();
+  await page.locator("input[name=file]").setInputFiles(fixture);
+  await button(page, "Přehrát").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
+    )
+    .toBeGreaterThan(0.4);
+  const level = page.getByLabel("Hlasitost");
+  await level.press("Home");
+  await expect(page.locator("audio")).toHaveJSProperty("muted", true);
+  await level.press("ArrowRight");
+  await expect(page.locator("audio")).toHaveJSProperty("volume", 0.01);
+  await expect(page.locator("audio")).toHaveJSProperty("muted", false);
+  await level.press("End");
+  await button(page, "Pauza").click();
+  await button(page, "Titulky").click();
+  await page
+    .getByLabel("Soubor titulků")
+    .setInputFiles({
+      name: "movie.srt",
+      mimeType: "application/x-subrip",
+      buffer: Buffer.from(
+        "1\r\n00:00:00,010 --> 00:00:15,000\r\n<i>Zkouška</i>\r\n",
+      ),
+    });
+  await expect(page.locator(".sub-line")).toHaveText("Zkouška");
+  await page.getByLabel("Velikost titulků").press("End");
+  await expect(page.getByText("Velikost · 180 %")).toBeVisible();
+  await page.getByLabel("Posun titulků").press("End");
+  await expect(page.locator(".sub-line")).toHaveCount(0);
+  await page.keyboard.press("Escape");
+  await expect(page.locator("canvas")).toBeVisible();
+  await button(page, "Rychlost přehrávání").click();
+  await button(page, "1.5×").click();
+  await expect(page.locator("audio")).toHaveJSProperty("playbackRate", 1.5);
+  await expect(page.locator("video")).toHaveJSProperty("playbackRate", 1.5);
+  await button(page, "Další možnosti").click();
+  await button(page, "Vyplnit obrazovku").click();
+  await expect(page.locator("canvas")).toHaveCSS("object-fit", "cover");
+  await page.setViewportSize({ width: 375, height: 660 });
+  const bounds = await button(page, "Další možnosti").boundingBox();
+  expect(bounds!.x + bounds!.width).toBeLessThanOrEqual(375);
+  await button(page, "Zavřít video").click();
+});
+
+test("title logo loads progressively, subtitle add-ons load only on demand", async ({
+  page,
+}) => {
+  await page.request.post("/api/auth/stremio/session", {
+    headers,
+    data: { task: "connect", owner: null, authKey: "test-key-only-in-memory" },
+  });
+  await page.route("https://images.metahub.space/**", (route) =>
+    route.fulfill({ path: "public/stremio.png", contentType: "image/png" }),
+  );
+  await page.route("https://addon.example/**", (r) =>
+    r.fulfill({ json: { streams: [] } }),
+  );
+  let loads = 0;
+  await page.route("https://subs.example/subtitles/movie/tt111.json", (r) => {
+    loads++;
+    return r.fulfill({
+      json: {
+        subtitles: [{ url: "https://subs.example/test.vtt", lang: "ces" }],
+      },
+    });
+  });
+  await page.route("https://subs.example/test.vtt", (r) =>
+    r.fulfill({
+      contentType: "text/vtt",
+      body: "WEBVTT\n\n00:00.010 --> 00:15.000\nAhoj!\n",
+    }),
+  );
+  let release!: () => void;
+  const wait = new Promise<void>((r) => {
+    release = r;
+  });
+  await page.route("**/api/media/tt111/video", async (r) => {
+    await wait;
+    await serveMovie(r);
+  });
+  await page.route("**/api/media/tt111/audio", serveMovie);
+  await catalog(page);
+  await expect(button(page, "Účet Stremio")).toBeVisible();
+  await button(page, "Test film").first().click();
+  await button(page, "Přehrát ze serveru").click();
+  try {
+    await expect(page.locator(".logo-progress")).toBeVisible();
+    await expect(page.locator(".logo-progress span")).toHaveCSS(
+      "background-image",
+      /tt111/,
+    );
+    await expect(page.locator(".logo-progress span")).toHaveCSS(
+      "clip-path",
+      /inset/,
+    );
+  } finally {
+    release();
+  }
+  await expect(page.locator(".loading-title")).toHaveCount(0);
+  await button(page, "Titulky").click();
+  expect(loads).toBe(0);
+  await button(page, "Najít titulky v doplňcích").click();
+  await page.getByLabel("Jazyk titulků").selectOption("0");
+  await expect(page.locator(".sub-line")).toHaveText("Ahoj!");
+  expect(loads).toBe(1);
 });

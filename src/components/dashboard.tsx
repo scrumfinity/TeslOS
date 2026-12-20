@@ -248,6 +248,15 @@ export function Dashboard({
       playCanvas({
         ...source,
         resumeAt,
+        logo:
+          movie.logo ||
+          "https://images.metahub.space/logo/medium/" + movie.id + "/img",
+        artwork: movie.background || movie.poster,
+        captionLookup: {
+          addons: imported.filter((a) => a.kind === "Titulky"),
+          type: movie.type,
+          videoId,
+        },
         onProgress(position, duration, ended) {
           try {
             remember(historyKey, movie, videoId, position, duration, ended);

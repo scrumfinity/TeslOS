@@ -533,7 +533,7 @@ function StreamList({
       {torrents.length > 0 && (
         <Torrents
           items={torrents}
-          play={(video) => play({ title: movie.name, video })}
+          play={(video, service) => play({ title: movie.name, video, service })}
         />
       )}
       {!sources.length && !torrents.length && !restoring && !isLoading && (

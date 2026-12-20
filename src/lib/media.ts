@@ -38,6 +38,7 @@ export const movie = z.object({
   name: z.string(),
   poster: https.nullish().catch(undefined),
   background: https.nullish().catch(undefined),
+  logo: https.nullish().catch(undefined),
   releaseInfo: z.string().nullish(),
   year: z.coerce.string().optional(),
   description: z.string().nullish(),
@@ -55,6 +56,7 @@ export type Source = {
   video?: string;
   audio?: string;
   yt?: string;
+  subtitles?: { url: string; lang: string }[];
 };
 export type WatchItem = {
   movie: Movie;
@@ -65,6 +67,10 @@ export type WatchItem = {
 };
 export type CanvasSource = Source & {
   video: string;
+  logo?: string | null;
+  artwork?: string | null;
+  service?: string;
+  captionLookup?: { addons: Addon[]; type: Movie["type"]; videoId: string };
   resumeAt?: number;
   onProgress?: (position: number, duration: number, ended: boolean) => void;
 };
@@ -136,7 +142,43 @@ export async function detail(type: Movie["type"], key: string) {
   );
   return movie.parse(data.meta);
 }
+export async function subtitleList(
+  lookup: NonNullable<CanvasSource["captionLookup"]>,
+  signal: AbortSignal,
+) {
+  const path =
+    "/subtitles/" + lookup.type + "/" + id.parse(lookup.videoId) + ".json";
+  const row = z.object({
+    url: https,
+    lang: z.string(),
+    label: z.string().optional(),
+  });
+  const results = await Promise.allSettled(
+    lookup.addons.map(async (addon) => {
+      const response = await json(addon.base + path, signal);
+      return z
+        .array(z.unknown())
+        .parse(response.subtitles)
+        .flatMap((item) => {
+          const data = row.safeParse(item).data;
+          return data
+            ? [
+                {
+                  url: data.url,
+                  lang: (data.label || data.lang) + " · " + addon.name,
+                },
+              ]
+            : [];
+        });
+    }),
+  );
+  return results.flatMap((r) => (r.status === "fulfilled" ? r.value : []));
+}
 const streamEntry = z.object({
+  subtitles: z
+    .array(z.object({ url: https, lang: z.string() }))
+    .optional()
+    .catch(undefined),
   url: https.optional().catch(undefined),
   ytId: youtubeID.optional().catch(undefined),
   title: z.string().nullish(),
@@ -170,7 +212,9 @@ export async function streams(
     const title = [addon.name, s.name, label].filter(Boolean).join(" · ");
     if (s.url) {
       const yt = youtubeLink(s.url);
-      direct.push(yt ? { title, yt } : { title, video: s.url });
+      direct.push(
+        yt ? { title, yt } : { title, video: s.url, subtitles: s.subtitles },
+      );
     } else if (s.ytId) direct.push({ title, yt: s.ytId });
     else {
       const t = torrent.safeParse(item).data;

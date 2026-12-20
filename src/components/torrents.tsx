@@ -34,7 +34,7 @@ export function Torrents({
   play,
 }: {
   items: Torrent[];
-  play: (url: string) => void;
+  play: (url: string, service: string) => void;
 }) {
   const [filter, setFilter] = useState("");
   const [limit, setLimit] = useState(12);
@@ -82,7 +82,7 @@ export function Torrents({
       } catch {
         /* Playback still works in private mode. */
       }
-      play(streamUrl(base, item));
+      play(streamUrl(base, item), base);
     } catch {
       if (!controller.signal.aborted)
         setError(
