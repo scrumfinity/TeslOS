@@ -11,6 +11,8 @@ import {
   ExternalLink,
 } from "lucide-react";
 import type { Source } from "@/lib/media";
+import { releaseFor } from "@/lib/open-movies";
+type CanvasSource = Source & { video: string };
 
 const clock = (time: number) =>
   [Math.floor(time / 3600), Math.floor(time / 60) % 60, Math.floor(time) % 60]
@@ -34,9 +36,10 @@ export function Player({
   source,
   close,
 }: {
-  source: Source;
+  source: CanvasSource;
   close: () => void;
 }) {
+  const release = source.yt && releaseFor(source.yt);
   return (
     <section className="player">
       <div className="bar">
@@ -44,6 +47,17 @@ export function Player({
           <X />
         </button>
         <strong>{source.title}</strong>
+        {release && (
+          <a
+            className="credit"
+            href={release.credit}
+            target="_blank"
+            rel="noreferrer"
+            title="Blender Foundation · Wikimedia Commons"
+          >
+            CC {release.license.replace("/", " ").toUpperCase()}
+          </a>
+        )}
         {source.yt && (
           <a
             href={"https://www.youtube.com/watch?v=" + source.yt}
@@ -55,25 +69,11 @@ export function Player({
         )}
         <Fullscreen />
       </div>
-      {source.yt ? (
-        <iframe
-          title={source.title}
-          src={
-            "https://www.youtube-nocookie.com/embed/" +
-            source.yt +
-            "?playsinline=1&autoplay=1"
-          }
-          referrerPolicy="strict-origin-when-cross-origin"
-          allow="accelerometer; autoplay; encrypted-media; picture-in-picture; fullscreen"
-          allowFullScreen
-        />
-      ) : (
-        <CanvasPlayer source={source} />
-      )}
+      <CanvasPlayer source={source} />
     </section>
   );
 }
-function CanvasPlayer({ source }: { source: Source }) {
+function CanvasPlayer({ source }: { source: CanvasSource }) {
   const video = useRef<HTMLVideoElement>(null),
     audio = useRef<HTMLAudioElement>(null),
     canvas = useRef<HTMLCanvasElement>(null);
@@ -199,8 +199,8 @@ function CanvasPlayer({ source }: { source: Source }) {
     v.onended = a.onended = pause;
     v.onwaiting = a.onwaiting = () => setWaiting(true);
     a.ontimeupdate = () => setTime(a.currentTime);
-    v.src = source.video!;
-    a.src = source.audio || source.video!;
+    v.src = source.video;
+    a.src = source.audio || source.video;
     tick();
     play();
     const timer = setInterval(sync, 160);

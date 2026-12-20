@@ -1,6 +1,12 @@
 import { useState } from "react";
 import { Check, FileVideo, Link2, Play, Plus, Trash2 } from "lucide-react";
-import { type Addon, type Source, directLink, loadAddon } from "@/lib/media";
+import {
+  type Addon,
+  type Source,
+  directLink,
+  loadAddon,
+  youtubeLink,
+} from "@/lib/media";
 export function Addons({
   addons,
   save,
@@ -100,6 +106,13 @@ export function OwnVideo({ play }: { play: (s: Source) => void }) {
           audioFile = form.get("audioFile") as File;
         const url = String(form.get("video")),
           audioURL = String(form.get("audio"));
+        if (
+          (!file.size && youtubeLink(url)) ||
+          (!audioFile.size && youtubeLink(audioURL))
+        )
+          return setError(
+            "Vložte přímý odkaz na soubor. Odkaz na YouTube patří do vyhledávání.",
+          );
         if (
           (!file.size && !directLink(url)) ||
           (audioURL && !directLink(audioURL))

@@ -15,6 +15,7 @@ import {
   UserRound,
   X,
   MonitorPlay,
+  ExternalLink,
 } from "lucide-react";
 import { authClient } from "@/lib/client";
 import {
@@ -29,14 +30,8 @@ import { Login } from "./login";
 import { Board, Detail } from "./stremio";
 import { Fullscreen, Player } from "./player";
 
-const videos = [
-  { yt: "YE7VzlLtp-4", title: "Big Buck Bunny", channel: "Blender" },
-  { yt: "eRsGyueVLvQ", title: "Sintel", channel: "Blender" },
-  { yt: "R6MlUcmOul8", title: "Tears of Steel", channel: "Blender" },
-  { yt: "WhWc3b3KhnY", title: "Spring", channel: "Blender Studio" },
-  { yt: "aqz-KE-bpKQ", title: "Big Buck Bunny 60 FPS 4K", channel: "Blender" },
-  { yt: "Y-rmzh0PI3c", title: "Cosmos Laundromat", channel: "Blender" },
-];
+import { openMovies, releaseFor } from "@/lib/open-movies";
+type VideoResult = { yt: string; title: string; channel: string };
 function YouTube({
   query,
   play,
@@ -50,11 +45,11 @@ function YouTube({
       const response = await fetch(url),
         result = await response.json();
       if (!response.ok) throw Error(result.error);
-      return result as typeof videos;
+      return result as VideoResult[];
     },
     { shouldRetryOnError: false, revalidateOnFocus: false },
   );
-  const list = query ? data : videos;
+  const list = query ? data : openMovies;
   return (
     <section className="yt">
       <h2>{query ? "Výsledky hledání" : "Krátké filmy"}</h2>
@@ -76,7 +71,10 @@ function YouTube({
                 }}
               />
               <strong>{v.title}</strong>
-              <small>{v.channel}</small>
+              <small>
+                {v.channel} ·{" "}
+                {releaseFor(v.yt) ? "Canvas · Wikimedia Commons" : "YouTube ↗"}
+              </small>
             </button>
           ))}
         </div>
@@ -141,7 +139,8 @@ export function Dashboard({
   const [panel, setPanel] = useState<Panel>();
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
-  const [player, setPlayer] = useState<Source>();
+  const [player, setPlayer] = useState<Source & { video: string }>();
+  const [external, setExternal] = useState<Source>();
   const [query, search] = useState(""),
     [input, setInput] = useState("");
   const [warning, setWarning] = useState(
@@ -199,7 +198,10 @@ export function Dashboard({
     },
     play: (s: Source) => {
       setPanel(undefined);
-      setPlayer(s);
+      const release = s.yt && releaseFor(s.yt);
+      if (s.video) setPlayer({ ...s, video: s.video });
+      else if (release) setPlayer({ ...release, yt: s.yt });
+      else if (s.yt) setExternal(s);
     },
     save: (m: Movie) => {
       const list = saved.some((a) => a.id === m.id)
@@ -220,14 +222,14 @@ export function Dashboard({
   }, [player]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === "Escape" && !panel) {
+      if (e.key === "Escape" && !panel && !external) {
         if (player) closePlayer();
         else select(undefined);
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [player, panel, closePlayer]);
+  }, [player, panel, external, closePlayer]);
   const yt = screen === "YouTube";
   return (
     <div className={"shell" + (collapsed ? " slim" : "")}>
@@ -414,6 +416,35 @@ export function Dashboard({
           ) : (
             <OwnVideo play={actions.play} />
           )}
+        </Modal>
+      )}
+      {external && (
+        <Modal close={() => setExternal(undefined)}>
+          <div className="stack">
+            <h2>{external.title}</h2>
+            <p>
+              Pro tenhle titul nemáme přímý zdroj. YouTube neposkytuje snímky
+              pro canvas.
+            </p>
+            <button
+              className="primary"
+              onClick={() => {
+                setExternal(undefined);
+                setPanel("file");
+              }}
+            >
+              <FileVideo />
+              Vybrat zdroj pro canvas
+            </button>
+            <a
+              className="soft"
+              href={"https://www.youtube.com/watch?v=" + external.yt}
+              target="_blank"
+              rel="noreferrer"
+            >
+              Otevřít na YouTube <ExternalLink size={17} />
+            </a>
+          </div>
         </Modal>
       )}
       {player && <Player source={player} close={closePlayer} />}

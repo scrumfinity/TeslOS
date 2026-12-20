@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { test, expect, type Page } from "@playwright/test";
+import { test, expect, type Page, type Route } from "@playwright/test";
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const headers = { origin: "http://localhost:3100" };
@@ -137,7 +137,28 @@ test("renewal invalidates old QR, approval needs same origin and denial is final
   expect(await poll()).toBe("expired");
   await phone.close();
 });
+function serveMovie(route: Route) {
+  const bytes = readFileSync(fixture);
+  const start = Number(
+    route
+      .request()
+      .headers()
+      ["range"]?.match(/bytes=(\d+)/)?.[1] || 0,
+  );
+  return route.fulfill({
+    status: 206,
+    body: bytes.subarray(start),
+    contentType: "video/webm",
+    headers: {
+      "access-control-allow-origin": "*",
+      "accept-ranges": "bytes",
+      "content-range":
+        "bytes " + start + "-" + (bytes.length - 1) + "/" + bytes.length,
+    },
+  });
+}
 async function verifyPlayback(page: Page) {
+  await expect(page.locator("iframe")).toHaveCount(0);
   await expect
     .poll(
       () =>
@@ -192,24 +213,7 @@ test("manifest, episode, direct stream and torrent filtering", async ({
   await page.route("https://addon.example/**", (route) => {
     const url = route.request().url();
     if (url.endsWith("media.webm")) {
-      const bytes = readFileSync(fixture);
-      const start = Number(
-        route
-          .request()
-          .headers()
-          ["range"]?.match(/bytes=(\d+)/)?.[1] || 0,
-      );
-      return route.fulfill({
-        status: 206,
-        body: bytes.subarray(start),
-        contentType: "video/webm",
-        headers: {
-          "access-control-allow-origin": "*",
-          "accept-ranges": "bytes",
-          "content-range":
-            "bytes " + start + "-" + (bytes.length - 1) + "/" + bytes.length,
-        },
-      });
+      return serveMovie(route);
     }
     return route.fulfill({
       json: url.endsWith("/manifest.json")
@@ -240,23 +244,42 @@ test("manifest, episode, direct stream and torrent filtering", async ({
   await button(page, "Example · WebM").click();
   await verifyPlayback(page);
 });
-test("YouTube embeds only supported video IDs, without a canvas", async ({
+test("open movie cards and recognized YouTube links render an independent canvas stream", async ({
   page,
 }) => {
   await catalog(page);
-  await page.route("https://www.youtube-nocookie.com/**", (route) =>
-    route.fulfill({ body: "" }),
-  );
+  await page.route("https://upload.wikimedia.org/**", serveMovie);
   await button(page, "YouTube").click();
-  await page.getByLabel("Vyhledávání").fill("https://youtu.be/YE7VzlLtp-4?t=5");
-  await page.getByLabel("Vyhledávání").press("Enter");
-  await expect(page.locator("iframe")).toHaveAttribute(
+  await page.getByRole("button", { name: /^Sintel/ }).click();
+  await expect(page.locator("video")).toHaveAttribute(
     "src",
-    /^https:\/\/www.youtube-nocookie.com\/embed\/YE7VzlLtp-4\?/,
+    /upload\.wikimedia\.org.*Sintel/,
   );
-  await expect(page.locator("canvas")).toHaveCount(0);
+  await verifyPlayback(page);
+  await page.getByLabel("Vyhledávání").fill("https://youtu.be/YE7VzlLtp-4");
+  await page.getByLabel("Vyhledávání").press("Enter");
+  await expect(page.locator("video")).toHaveAttribute(
+    "src",
+    /upload\.wikimedia\.org.*Big_Buck_Bunny/,
+  );
+  await verifyPlayback(page);
 });
-
+test("unmatched YouTube links offer a local canvas source without loading an iframe", async ({
+  page,
+}) => {
+  await catalog(page);
+  await button(page, "YouTube").click();
+  await page.getByLabel("Vyhledávání").fill("https://youtu.be/abc123def45");
+  await page.getByLabel("Vyhledávání").press("Enter");
+  await expect(
+    page.getByRole("link", { name: "Otevřít na YouTube" }),
+  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
+  await expect(page.locator("iframe,canvas")).toHaveCount(0);
+  await button(page, "Vybrat zdroj pro canvas").click();
+  await page.locator("input[name=file]").setInputFiles(fixture);
+  await button(page, "Přehrát").click();
+  await verifyPlayback(page);
+});
 test("existing credentials reject a wrong password and accept the registered one", async ({
   page,
 }) => {
