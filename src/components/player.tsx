@@ -11,9 +11,8 @@ import {
   ExternalLink,
   FileVideo,
 } from "lucide-react";
-import type { Source } from "@/lib/media";
+import type { Source, CanvasSource } from "@/lib/media";
 import { releaseFor } from "@/lib/open-movies";
-type CanvasSource = Source & { video: string };
 
 function isCanvas(source: Source): source is CanvasSource {
   return Boolean(source.video);
@@ -56,10 +55,14 @@ export function Player({
         {release && (
           <a
             className="credit"
-            href={release.credit}
+            href={
+              source.video === release.video
+                ? release.credit
+                : "https://video.blender.org/videos/watch/" + release.blenderId
+            }
             target="_blank"
             rel="noreferrer"
-            title="Blender Foundation · Wikimedia Commons"
+            title="Blender Foundation"
           >
             CC {release.license.replace("/", " ").toUpperCase()}
           </a>

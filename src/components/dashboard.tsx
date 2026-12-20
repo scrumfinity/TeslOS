@@ -25,6 +25,7 @@ import {
   type Addon,
   type Source,
   type PublicMedia,
+  type CanvasSource,
   type Movie,
 } from "@/lib/media";
 import { Addons, OwnVideo } from "./sources";
@@ -100,9 +101,19 @@ export function Dashboard({
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
   const [player, setPlayer] = useState<
-    Source & ({ video: string } | { yt: string })
+    CanvasSource | (Source & { yt: string })
   >();
-
+  function playCanvas(source: CanvasSource) {
+    setPanel(undefined);
+    setPlayer(source);
+  }
+  function playYouTube(source: Source) {
+    if (!source.yt) return;
+    const id = releaseFor(source.yt)?.yt ?? source.yt;
+    const copy = media[id];
+    if (copy) playCanvas({ ...source, ...copy });
+    else setPlayer({ title: source.title, yt: source.yt });
+  }
   const [view, setView] = useState(0);
   const [query, search] = useState(""),
     [input, setInput] = useState("");
@@ -160,13 +171,8 @@ export function Dashboard({
       select(m);
       window.scrollTo(0, 0);
     },
-    play: (s: Source) => {
-      setPanel(undefined);
-      const release = s.yt && releaseFor(s.yt);
-      if (s.video) setPlayer({ ...s, video: s.video });
-      else if (release) setPlayer({ ...release, yt: s.yt });
-      else if (s.yt) setPlayer({ ...s, ...media[s.yt], yt: s.yt });
-    },
+    play: playCanvas,
+    media,
     save: (m: Movie) => {
       const list = saved.some((a) => a.id === m.id)
         ? saved.filter((a) => a.id !== m.id)
@@ -267,7 +273,7 @@ export function Dashboard({
               const value = input.trim();
               const id = yt && youtubeLink(value);
               if (id) {
-                actions.play({ yt: id, title: "YouTube" });
+                playYouTube({ yt: id, title: "YouTube" });
                 setInput("");
                 return;
               }
@@ -348,7 +354,7 @@ export function Dashboard({
             <YouTube
               key={view}
               query={query}
-              play={actions.play}
+              play={playYouTube}
               home={() => go("YouTube")}
             />
           </MediaCatalog>

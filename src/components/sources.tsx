@@ -2,7 +2,7 @@ import { useState } from "react";
 import { Check, FileVideo, Link2, Play, Plus, Trash2 } from "lucide-react";
 import {
   type Addon,
-  type Source,
+  type CanvasSource,
   directLink,
   loadAddon,
   youtubeLink,
@@ -94,7 +94,7 @@ export function Addons({
     </form>
   );
 }
-export function OwnVideo({ play }: { play: (s: Source) => void }) {
+export function OwnVideo({ play }: { play: (s: CanvasSource) => void }) {
   const [error, setError] = useState("");
   return (
     <form
@@ -113,14 +113,15 @@ export function OwnVideo({ play }: { play: (s: Source) => void }) {
           return setError(
             "Vložte přímý odkaz na soubor. Odkaz na YouTube patří do vyhledávání.",
           );
+        const video = file.size ? undefined : directLink(url);
         if (
-          (!file.size && !directLink(url)) ||
-          (audioURL && !directLink(audioURL))
+          (!file.size && !video) ||
+          (!audioFile.size && audioURL && !directLink(audioURL))
         )
           return setError("Vyberte soubor nebo přímou HTTPS adresu.");
         play({
           title: file.name || "Vlastní video",
-          video: file.size ? URL.createObjectURL(file) : directLink(url),
+          video: video || URL.createObjectURL(file),
           audio: audioFile.size
             ? URL.createObjectURL(audioFile)
             : directLink(audioURL),

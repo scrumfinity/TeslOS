@@ -6,7 +6,12 @@ const headers = { origin: "http://localhost:3100" };
 const fixture = "tests/fixtures/pattern.webm";
 async function catalog(page: Page) {
   await page.route("https://v3-cinemeta.strem.io/**", (route) => {
-    const movie = { id: "tt111", name: "Test film", type: "movie" };
+    const movie = {
+      id: "tt111",
+      name: "Test film",
+      type: "movie",
+      trailerStreams: [{ ytId: "abc123def45" }],
+    };
     const series = {
       id: "tt222",
       name: "Test show",
@@ -240,6 +245,8 @@ test("manifest, episode, direct stream and torrent filtering", async ({
           ? {
               streams: [
                 { title: "Unsupported", infoHash: "xxx" },
+                { title: "External video", ytId: "abc123def45" },
+                { title: "Publisher", ytId: "demo123film" },
                 { url: "https://addon.example/media.webm", title: "WebM" },
               ],
             }
@@ -259,6 +266,12 @@ test("manifest, episode, direct stream and torrent filtering", async ({
     .click();
   await button(page, "1. Pilot").click();
   await expect(page.getByText("Unsupported")).toHaveCount(0);
+  await expect(
+    page.getByRole("link", { name: /External video na YouTube/ }),
+  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
+  await page.route("**/api/media/demo123film/video", serveMovie);
+  await button(page, "Example · Publisher").click();
+  await verifyPlayback(page);
   await button(page, "Example · WebM").click();
   await verifyPlayback(page);
 });
@@ -266,19 +279,19 @@ test("open movie cards and recognized YouTube links render an independent canvas
   page,
 }) => {
   await catalog(page);
-  await page.route("https://upload.wikimedia.org/**", serveMovie);
+  await page.route("**/api/media/*/video", serveMovie);
   await button(page, "YouTube").click();
   await page.getByRole("button", { name: /^Sintel/ }).click();
   await expect(page.locator("video")).toHaveAttribute(
     "src",
-    /upload\.wikimedia\.org.*Sintel/,
+    "/api/media/eRsGyueVLvQ/video",
   );
   await verifyPlayback(page);
   await page.getByLabel("Vyhledávání").fill("https://youtu.be/YE7VzlLtp-4");
   await page.getByLabel("Vyhledávání").press("Enter");
   await expect(page.locator("video")).toHaveAttribute(
     "src",
-    /upload\.wikimedia\.org.*Big_Buck_Bunny/,
+    "/api/media/YE7VzlLtp-4/video",
   );
   await verifyPlayback(page);
 });
@@ -501,7 +514,7 @@ test("a publisher's independent media starts directly on canvas, restricted embe
     thumbnail: "",
     published: "2026-01-01",
   };
-  await page.route("https://studio.example/test.webm", serveMovie);
+  await page.route("**/api/media/demo123film/video", serveMovie);
   await page.route("**/api/youtube?*", (route) =>
     route.fulfill({
       json: {
@@ -524,7 +537,48 @@ test("a publisher's independent media starts directly on canvas, restricted embe
   await button(page, "Publisher edition · Canvas").click();
   await expect(page.locator("video")).toHaveAttribute(
     "src",
-    "https://studio.example/test.webm",
+    "/api/media/demo123film/video",
   );
   await verifyPlayback(page);
+});
+
+test("Stremio server tracks use canvas and an audio element, and trailers stay external", async ({
+  page,
+}) => {
+  await catalog(page);
+  await page.route("**/api/media/tt111/video", serveMovie);
+  await page.route("**/api/media/tt111/audio", (r) =>
+    r.fulfill({ path: "tests/fixtures/tone.ogg", contentType: "audio/ogg" }),
+  );
+  await page.getByRole("button", { name: "Test film" }).first().click();
+  await expect(
+    page.getByRole("link", { name: "Trailer na YouTube" }),
+  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
+  await button(page, "Přehrát ze serveru").click();
+  await expect(page.locator("video")).toHaveAttribute(
+    "src",
+    "/api/media/tt111/video",
+  );
+  await expect(page.locator("audio")).toHaveAttribute(
+    "src",
+    "/api/media/tt111/audio",
+  );
+  await verifyPlayback(page);
+});
+test("media relay rejects unknown sources, tracks and invalid byte ranges", async ({
+  request,
+}) => {
+  expect(
+    (
+      await request.get("/api/media/unknown/video?url=https://example.org")
+    ).status(),
+  ).toBe(404);
+  expect((await request.get("/api/media/tt111/other")).status()).toBe(404);
+  expect(
+    (
+      await request.get("/api/media/tt111/video", {
+        headers: { range: "bytes=5-8,12-19" },
+      })
+    ).status(),
+  ).toBe(416);
 });

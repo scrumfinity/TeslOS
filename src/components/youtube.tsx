@@ -127,7 +127,7 @@ function Cards({
           <small>
             {v.published
               ? new Date(v.published).toLocaleDateString("cs-CZ")
-              : "Blender Foundation · Wikimedia Commons"}
+              : "Blender Foundation · Blender Video"}
           </small>
         )}
       </article>

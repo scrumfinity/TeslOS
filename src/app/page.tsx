@@ -1,16 +1,6 @@
 import { Dashboard } from "@/components/dashboard";
 import { googleEnabled } from "@/lib/auth";
-import { publicMedia } from "@/lib/media";
-function mediaCatalog() {
-  const json = process.env.TESLOS_PUBLIC_MEDIA;
-  if (!json) return {};
-  try {
-    return publicMedia.parse(JSON.parse(json));
-  } catch {
-    console.warn("Invalid TESLOS_PUBLIC_MEDIA. Ignoring public media catalog.");
-    return {};
-  }
-}
+import { mediaCatalog } from "@/lib/server-media";
 export default async function Page({
   searchParams,
 }: {

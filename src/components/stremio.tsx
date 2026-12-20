@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { openMovies } from "@/lib/open-movies";
+import { openMovies, releaseFor } from "@/lib/open-movies";
 import useSWR from "swr";
 import {
   Bookmark,
@@ -10,6 +10,7 @@ import {
   Check,
   ArrowLeft,
   Clapperboard,
+  ExternalLink,
 } from "lucide-react";
 import {
   catalog,
@@ -18,6 +19,8 @@ import {
   type Movie,
   type Addon,
   type Source,
+  type CanvasSource,
+  type PublicMedia,
   type Episode,
 } from "@/lib/media";
 
@@ -25,7 +28,8 @@ type Actions = {
   select: (movie: Movie) => void;
   save: (movie: Movie) => void;
   saved: Movie[];
-  play: (source: Source) => void;
+  play: (source: CanvasSource) => void;
+  media: PublicMedia;
 };
 const year = (movie: Movie) => movie.releaseInfo || movie.year;
 function info(movie: Movie) {
@@ -59,11 +63,13 @@ function Art({ src }: { src?: string | null }) {
 }
 function Hero({ actions }: { actions: Actions }) {
   const [slide, setSlide] = useState(0);
-  const titles = ["tt1160419", "tt0816692", "tt1856101", "tt1254207"];
+  const titles = ["tt1254207", "tt1160419", "tt0816692", "tt1856101"];
   const { data } = useSWR(["hero", titles[slide]], ([, id]) =>
     detail("movie", id),
   );
   if (!data) return null;
+  const film = openMovies.find((m) => m.imdb === data.id);
+  const tracks = film && actions.media[film.yt];
   return (
     <section className="hero">
       <Art src={data.background} />
@@ -72,9 +78,16 @@ function Hero({ actions }: { actions: Actions }) {
         <h1>{data.name}</h1>
         <p>{info(data)}</p>
         <div className="actions">
-          <button className="primary" onClick={() => actions.select(data)}>
+          <button
+            className="primary"
+            onClick={() =>
+              film && tracks
+                ? actions.play({ title: data.name, yt: film.yt, ...tracks })
+                : actions.select(data)
+            }
+          >
             <Play size={18} fill="currentColor" />
-            Zobrazit zdroje
+            {tracks ? "Přehrát film" : "Zobrazit zdroje"}
           </button>
           <Save movie={data} actions={actions} />
         </div>
@@ -272,12 +285,38 @@ function StreamList({
     addons.length ? ["streams", id, ...addons.map((a) => a.base)] : null,
     () => Promise.allSettled(addons.map((a) => streams(a, movie.type, id))),
   );
-  const sources = (data ?? []).flatMap((r) =>
+  const open = openMovies.find((m) => m.imdb === id);
+  const trailer = movie.trailerStreams[0]?.ytId || movie.trailers[0]?.source;
+  const streamsFromAddons = (data ?? []).flatMap((r) =>
     r.status === "fulfilled" ? r.value : [],
   );
-  const open = openMovies.find((m) => m.imdb === id);
-  if (open) sources.unshift(open);
-  const trailer = movie.trailerStreams[0]?.ytId || movie.trailers[0]?.source;
+  const sources: CanvasSource[] = [];
+  const external: Source[] = [];
+  const resolve = (source: Source) => {
+    if (source.video) {
+      sources.push({ ...source, video: source.video });
+      return;
+    }
+    if (!source.yt) return;
+    const tracks = actions.media[releaseFor(source.yt)?.yt ?? source.yt];
+    if (tracks) sources.push({ ...source, ...tracks });
+    else external.push(source);
+  };
+  if (actions.media[id])
+    resolve({ title: "Přehrát ze serveru", ...actions.media[id] });
+  if (open) {
+    resolve({ title: "Přehrát film", yt: open.yt });
+    resolve({
+      title: "WebM · Wikimedia Commons",
+      yt: open.yt,
+      video: open.video,
+    });
+  }
+  streamsFromAddons.forEach(resolve);
+  const preview = trailer
+    ? actions.media[releaseFor(trailer)?.yt ?? trailer]
+    : undefined;
+  if (trailer && !preview) external.push({ title: "Trailer", yt: trailer });
   return (
     <div className="stack streams">
       <h2>
@@ -316,7 +355,7 @@ function StreamList({
           }
         >
           <Play />
-          {s === open ? "Přehrát film" : s.title}
+          {s.title}
         </button>
       ))}
       {open && (
@@ -329,7 +368,15 @@ function StreamList({
           >
             CC {open.license.replace("/", " ").toUpperCase()}
           </a>{" "}
-          · Wikimedia Commons
+          ·{" "}
+          <a
+            style={{ display: "inline" }}
+            target="_blank"
+            rel="noreferrer"
+            href={"https://video.blender.org/videos/watch/" + open.blenderId}
+          >
+            Blender Video
+          </a>
         </small>
       )}
       {!sources.length && (
@@ -338,17 +385,33 @@ function StreamList({
           Přidat doplněk
         </button>
       )}
-      {trailer && (
+      {preview && (
         <button
           className="soft"
           onClick={() =>
-            actions.play({ title: movie.name + " · Trailer", yt: trailer })
+            actions.play({
+              title: movie.name + " · Trailer",
+              yt: trailer,
+              ...preview,
+            })
           }
         >
           <Play />
-          Trailer na YouTube
+          Přehrát trailer
         </button>
       )}
+      {external.map((s, i) => (
+        <a
+          key={i}
+          className="soft"
+          href={"https://www.youtube.com/watch?v=" + s.yt}
+          target="_blank"
+          rel="noreferrer"
+        >
+          <ExternalLink size={18} />
+          {s.title} na YouTube
+        </a>
+      ))}
     </div>
   );
 }

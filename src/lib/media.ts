@@ -18,7 +18,7 @@ export type Addon = z.infer<typeof addonSchema>;
 const youtubeID = z.string().regex(/^[\w-]{11}$/);
 // Only public, independently hosted files may appear here. Every client can see these URLs.
 export const publicMedia = z.record(
-  youtubeID,
+  z.string().regex(/^(?:[\w-]{11}|tt\d+(?::\d+:\d+)?)$/),
   z.object({ video: https, audio: https.optional() }),
 );
 export type PublicMedia = z.infer<typeof publicMedia>;
@@ -56,6 +56,7 @@ export type Source = {
   audio?: string;
   yt?: string;
 };
+export type CanvasSource = Source & { video: string };
 export type Episode = z.infer<typeof episode>;
 async function json(url: string) {
   const result = await fetch(url, {
@@ -132,7 +133,10 @@ export async function streams(
     const title = [addon.name, s.name, s.title || s.description]
       .filter(Boolean)
       .join(" · ");
-    if (s.url) return [{ title, video: s.url }];
+    if (s.url) {
+      const yt = youtubeLink(s.url);
+      return yt ? [{ title, yt }] : [{ title, video: s.url }];
+    }
     if (s.ytId) return [{ title, yt: s.ytId }];
     return [];
   });
