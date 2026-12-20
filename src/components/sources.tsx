@@ -1,5 +1,14 @@
 import { useState } from "react";
-import { Check, FileVideo, Link2, Play, Plus, Trash2 } from "lucide-react";
+import type { StremioAccount } from "@/lib/stremio-account";
+import {
+  RefreshCw,
+  Check,
+  FileVideo,
+  Link2,
+  Play,
+  Plus,
+  Trash2,
+} from "lucide-react";
 import {
   type Addon,
   type CanvasSource,
@@ -9,27 +18,44 @@ import {
 } from "@/lib/media";
 export function Addons({
   addons,
+  deviceAddons,
   save,
   signed,
+  account,
+  failed,
+  loading,
+  refresh,
 }: {
+  account?: StremioAccount | null;
+  failed: boolean;
+  loading: boolean;
+  refresh: () => Promise<void>;
   addons: Addon[];
+  deviceAddons: Addon[];
   save: (addon: Addon, remove: boolean) => Promise<void>;
   signed: boolean;
 }) {
+  const imported = account?.addons ?? [];
+  const available = deviceAddons.filter(
+    (a) => ![...imported, ...addons].some((b) => a.base === b.base),
+  );
   const [link, setLink] = useState(""),
     [busy, setBusy] = useState(false),
     [error, setError] = useState("");
-  async function edit(remove?: Addon) {
+  async function edit(remove?: Addon, fromDevice?: Addon) {
     setBusy(true);
     setError("");
     try {
-      const addon = remove || (await loadAddon(link));
-      if (!remove && addons.some((a) => a.base === addon.base))
+      const addon = remove || fromDevice || (await loadAddon(link));
+      if (
+        !remove &&
+        [...addons, ...imported].some((a) => a.base === addon.base)
+      )
         return setError("Doplněk už je připojený.");
       if (!remove && addons.length >= 12)
         return setError("Nejdřív odeberte některý z doplňků.");
       await save(addon, !!remove);
-      if (!remove) setLink("");
+      if (!remove && !fromDevice) setLink("");
     } catch {
       setError(
         remove
@@ -49,6 +75,45 @@ export function Addons({
       }}
     >
       <h2>Doplňky Stremio</h2>
+      {loading && <small>Načítám doplňky…</small>}
+      {(account || failed) && (
+        <>
+          <button
+            type="button"
+            className="soft"
+            disabled={busy}
+            onClick={async () => {
+              setBusy(true);
+              setError("");
+              try {
+                await refresh();
+              } catch {
+                setError("Doplňky se nepodařilo obnovit.");
+              } finally {
+                setBusy(false);
+              }
+            }}
+          >
+            <RefreshCw size={18} /> Obnovit ze Stremia
+          </button>
+          {(failed || account?.missing.includes("doplňky")) && (
+            <p role="alert">Seznam ze Stremia se nepodařilo načíst.</p>
+          )}
+          <small>
+            Doplňky z účtu spravujete přímo ve Stremiu. Zdroje videí načítáme
+            jen z doplňků se streamy.
+          </small>
+          {imported
+            .filter((a) => !addons.some((b) => a.base === b.base))
+            .map((a) => (
+              <div className="line" key={a.base}>
+                <Check />
+                <span>{a.name}</span>
+                <small>Stremio · {a.kind}</small>
+              </div>
+            ))}
+        </>
+      )}
       <p>
         Vložte odkaz HTTPS nebo stremio:// na důvěryhodný doplněk s přímými
         streamy.
@@ -60,7 +125,7 @@ export function Addons({
         placeholder="https://…/manifest.json"
         required
       />
-      <button className="primary" disabled={busy || !link.trim()}>
+      <button className="primary" disabled={busy || loading || !link.trim()}>
         <Plus />
         Přidat doplněk
       </button>
@@ -70,17 +135,43 @@ export function Addons({
           ? "Doplňky se synchronizují s účtem TeslOS."
           : "Jako host ukládáte doplňky jen v tomto prohlížeči."}
       </small>
-      <div className="line">
-        <Check />
-        Cinemeta <small>Katalog</small>
-      </div>
+      {!imported.some((a) => a.base === "https://v3-cinemeta.strem.io") && (
+        <div className="line">
+          <Check />
+          Cinemeta <small>Katalog</small>
+        </div>
+      )}
       <div className="line">
         <Check />
         Blender Foundation <small>Volné filmy</small>
       </div>
+      {available.length > 0 && (
+        <small>
+          Na tomto zařízení jsou i doplňky hosta. K účtu TeslOS přidejte jen ty,
+          kterým důvěřujete.
+        </small>
+      )}
+      {available.map((a) => (
+        <div key={a.base} className="line">
+          <span>{a.name}</span>
+          <button
+            type="button"
+            className="soft"
+            disabled={busy || loading}
+            aria-label={"Přidat k účtu " + a.name}
+            onClick={() => edit(undefined, a)}
+          >
+            Přidat k účtu
+          </button>
+        </div>
+      ))}
       {addons.map((a) => (
         <div className="line" key={a.base}>
-          {a.name}
+          <span>{a.name}</span>
+          <small>
+            {imported.some((b) => a.base === b.base) ? "Stremio + " : ""}
+            {signed ? "TeslOS" : "Zařízení"}
+          </small>
           <button
             type="button"
             aria-label={"Odebrat " + a.name}

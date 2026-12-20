@@ -74,3 +74,27 @@ export const claim = internalMutation({
     return { state: row.state, owner: row.owner };
   },
 });
+
+export const stremioLink = internalQuery({
+  args: { owner: v.string() },
+  handler: async ({ db }, { owner }) =>
+    (
+      await db
+        .query("stremio")
+        .withIndex("by_owner", (q) => q.eq("owner", owner))
+        .unique()
+    )?.data ?? null,
+});
+export const setStremio = internalMutation({
+  args: { owner: v.string(), data: v.union(v.string(), v.null()) },
+  handler: async ({ db }, { owner, data }) => {
+    const row = await db
+      .query("stremio")
+      .withIndex("by_owner", (q) => q.eq("owner", owner))
+      .unique();
+    if (data === null) {
+      if (row) await db.delete("stremio", row._id);
+    } else if (row) await db.patch("stremio", row._id, { data });
+    else await db.insert("stremio", { owner, data });
+  },
+});

@@ -4,7 +4,12 @@ import { components, internal } from "./_generated/api";
 import { httpAction, env } from "./_generated/server";
 import type { DataModel } from "./_generated/dataModel";
 import { betterAuth } from "better-auth/minimal";
-import { createAuthEndpoint, sessionMiddleware } from "better-auth/api";
+import { profile } from "./stremio";
+import {
+  createAuthEndpoint,
+  sessionMiddleware,
+  getSessionFromCtx,
+} from "better-auth/api";
 import { setSessionCookie } from "better-auth/cookies";
 
 import { symmetricEncrypt, symmetricDecrypt } from "better-auth/crypto";
@@ -72,6 +77,87 @@ const handle = httpAction(async (action, req) => {
       {
         id: "display",
         endpoints: {
+          stremioSession: createAuthEndpoint(
+            "/stremio/session",
+            {
+              method: "POST",
+              body: z.object({
+                owner: z.string().nullable(),
+                task: z.enum(["sync", "connect", "disconnect", "save"]),
+                authKey: z.string().min(1).max(1024).optional(),
+              }),
+            },
+            async (ctx) => {
+              ctx.setHeader("Cache-Control", "private, no-store");
+              if (ctx.headers?.get("origin") !== origin)
+                throw ctx.error("FORBIDDEN");
+              const session = await getSessionFromCtx(ctx);
+              const owner = session?.user.id ?? null;
+              const { task, authKey } = ctx.body;
+              if (owner !== ctx.body.owner) throw ctx.error("CONFLICT");
+
+              const name = "teslos.stremio";
+              const device = ctx.getCookie(name);
+              const saved = owner
+                ? await action.runQuery(internal.storage.stremioLink, { owner })
+                : null;
+              const options = { ...cookie, path: "/api/auth/stremio" };
+              const clearDevice = () =>
+                ctx.setCookie(name, "", { ...options, maxAge: 0 });
+              if (task === "disconnect") {
+                if (saved && owner)
+                  await action.runMutation(internal.storage.setStremio, {
+                    owner,
+                    data: null,
+                  });
+                else clearDevice();
+                return ctx.json(null);
+              }
+              if (task === "save" && (!owner || saved || !device))
+                throw ctx.error("CONFLICT");
+              const data = saved || device;
+              if (task === "sync" && !data) return ctx.json(null);
+              if (task === "connect" && !authKey)
+                throw ctx.error("BAD_REQUEST");
+              // Bind ciphertext to the owner and purpose, including guest cookies.
+              const keyFor = (id: string | null) =>
+                digest(JSON.stringify([ctx.context.secret, "stremio", id]));
+              try {
+                const token =
+                  task === "connect"
+                    ? authKey!
+                    : await symmetricDecrypt({
+                        key: await keyFor(saved ? owner : null),
+                        data: data!,
+                      });
+                const account = await profile(token);
+                const write = task === "connect" || task === "save";
+                if (write) {
+                  const encrypted = await symmetricEncrypt({
+                    key: await keyFor(owner),
+                    data: token,
+                  });
+                  if (owner) {
+                    await action.runMutation(internal.storage.setStremio, {
+                      owner,
+                      data: encrypted,
+                    });
+                    if (task === "save") clearDevice();
+                  } else
+                    ctx.setCookie(name, encrypted, {
+                      ...options,
+                      maxAge: 30 * 86400,
+                    });
+                }
+                return ctx.json({
+                  ...account,
+                  device: write ? !owner : !saved,
+                });
+              } catch {
+                throw ctx.error("BAD_GATEWAY");
+              }
+            },
+          ),
           listAddons: createAuthEndpoint(
             "/addons/list",
             { method: "GET", use: [sessionMiddleware] },

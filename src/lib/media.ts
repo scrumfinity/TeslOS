@@ -67,8 +67,9 @@ async function json(url: string) {
   if (!result.ok) throw Error("Zdroj není dostupný.");
   return result.json();
 }
-export async function loadAddon(address: string): Promise<Addon> {
+export function manifestUrl(address: string) {
   const url = new URL(address.trim().replace(/^stremio:\/\//i, "https://"));
+  url.pathname = url.pathname.replace(/\/+$/, "");
   if (
     !https.safeParse(url.href).success ||
     url.search ||
@@ -76,7 +77,11 @@ export async function loadAddon(address: string): Promise<Addon> {
     !url.pathname.endsWith("/manifest.json")
   )
     throw Error();
-  const data = await json(url.href);
+  return url.href;
+}
+export async function loadAddon(address: string): Promise<Addon> {
+  const href = manifestUrl(address);
+  const data = await json(href);
   const manifest = z
     .object({
       name: z.string(),
@@ -91,7 +96,7 @@ export async function loadAddon(address: string): Promise<Addon> {
     throw Error();
   return addonSchema.parse({
     name: manifest.name,
-    base: url.href.slice(0, -14),
+    base: href.slice(0, -14),
   });
 }
 export async function catalog(path: string) {

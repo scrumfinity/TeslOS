@@ -1,10 +1,10 @@
 "use client";
 import { useCallback, useEffect, useRef, useState } from "react";
-import useSWR from "swr";
+import useSWR, { useSWRConfig, unstable_serialize } from "swr";
+import Image from "next/image";
 import {
   Bookmark,
   ChevronRight,
-  Clapperboard,
   FileVideo,
   LogIn,
   LogOut,
@@ -30,13 +30,20 @@ import {
 } from "@/lib/media";
 import { Addons, OwnVideo } from "./sources";
 import { StremioLink } from "./stremio-link";
-import type { StremioAccount } from "@/lib/stremio-account";
+import {
+  stremioSession,
+  type StremioAccount,
+  type StremioTask,
+} from "@/lib/stremio-account";
 import { Login } from "./login";
 import { Board, Detail } from "./stremio";
 import { Fullscreen, Player } from "./player";
 
 import { releaseFor } from "@/lib/open-movies";
 import { YouTube, MediaCatalog } from "./youtube";
+function StremioLogo() {
+  return <Image src="/stremio.png" alt="" width={24} height={24} unoptimized />;
+}
 function Modal({
   children,
   close,
@@ -92,11 +99,51 @@ export function Dashboard({
   } = authClient.useSession();
   const user = session?.user;
   const [panel, setPanel] = useState<Panel>();
-  const [account, setAccount] = useState<StremioAccount>();
-  const updateAccount = useCallback((a?: StremioAccount) => {
-    setAccount(a);
-    setPanel(undefined);
-  }, []);
+  const owner = user?.id ?? null;
+  const { cache } = useSWRConfig();
+  const accountKey = ["stremio", owner];
+  const {
+    data: account,
+    mutate: mutateAccount,
+    isLoading: restoring,
+    error: syncError,
+  } = useSWR<StremioAccount | null>(
+    isPending || authError ? null : accountKey,
+    async (): Promise<StremioAccount | null> =>
+      stremioSession(
+        owner,
+        "sync",
+        cache.get(unstable_serialize(accountKey))?.data,
+      ),
+    {
+      refreshInterval: (data) => (data?.missing.length ? 30000 : 120000),
+      errorRetryInterval: 30000,
+    },
+  );
+  useEffect(() => {
+    if (isPending || authError || typeof BroadcastChannel === "undefined")
+      return;
+    const channel = new BroadcastChannel("teslos-stremio");
+    channel.onmessage = () => {
+      void mutateAccount();
+    };
+    return () => channel.close();
+  }, [mutateAccount, isPending, authError, owner]);
+  const updateAccount = useCallback(
+    async (task: StremioTask, key?: string) => {
+      await mutateAccount(
+        (previous) => stremioSession(owner, task, previous, key),
+        { revalidate: false },
+      );
+      if (task !== "sync" && typeof BroadcastChannel !== "undefined") {
+        const channel = new BroadcastChannel("teslos-stremio");
+        channel.postMessage("changed");
+        channel.close();
+      }
+      if (task === "connect" || task === "disconnect") setPanel(undefined);
+    },
+    [mutateAccount, owner],
+  );
   const [screen, setScreen] = useState<Screen>("Stremio");
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
@@ -120,6 +167,10 @@ export function Dashboard({
   const [warning, setWarning] = useState(
     failed ? "Google přihlášení se nezdařilo. Zkuste to znovu." : "",
   );
+  const { data: deviceAddons = [] } = useSWR(
+    user ? "device-addons" : null,
+    () => addonSchema.array().safeParse(local("addons", [])).data ?? [],
+  );
   const {
     data: addons = [],
     mutate: refresh,
@@ -134,6 +185,13 @@ export function Dashboard({
     },
     { refreshInterval: user ? 30000 : 0 },
   );
+  const imported = account?.addons ?? [];
+  const sources = [
+    ...addons,
+    ...imported.filter(
+      (a) => a.kind === "Streamy" && !addons.some((b) => b.base === a.base),
+    ),
+  ];
   const libraryKey = "library-" + (user?.id || "guest");
   const { data: saved = [], mutate: update } = useSWR(libraryKey, (key) =>
     local<Movie[]>(key, []),
@@ -145,7 +203,7 @@ export function Dashboard({
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ addon, remove }),
       });
-      if (!response.ok) throw Error();
+      if (!response.ok || !(await response.json()).ok) throw Error();
     } else
       localStorage.setItem(
         "addons",
@@ -202,7 +260,7 @@ export function Dashboard({
   }, [player, panel, closePlayer]);
   const yt = screen === "YouTube";
   return (
-    <div className={"shell" + (collapsed ? " slim" : "")}>
+    <div className={"shell" + (collapsed ? " slim" : "")} data-service={screen}>
       <aside>
         <div className="brand">
           <svg
@@ -218,7 +276,7 @@ export function Dashboard({
         <nav>
           {(
             [
-              ["Stremio", Clapperboard],
+              ["Stremio", StremioLogo],
               ["YouTube", MonitorPlay],
               ["Knihovna", Bookmark],
             ] as const
@@ -264,6 +322,7 @@ export function Dashboard({
             <PanelLeft />
           </button>
           <button className="title" onClick={() => go(screen)}>
+            {screen === "Stremio" && <StremioLogo />}
             {screen}
           </button>
           <form
@@ -310,11 +369,23 @@ export function Dashboard({
           {!yt && (
             <button
               className="soft connect account-link"
-              aria-label={account ? "Účet Stremio" : "Připojit Stremio"}
+              disabled={isPending || restoring || !!authError}
+              data-connected={!!account}
+              aria-label={
+                account || syncError ? "Účet Stremio" : "Připojit Stremio"
+              }
               onClick={() => setPanel("stremio")}
             >
               {account ? <Check size={18} /> : <Link2 size={18} />}
-              <span>{account ? "Připojeno" : "Připojit Stremio"}</span>
+              <span>
+                {isPending || restoring
+                  ? "Obnovuji…"
+                  : syncError
+                    ? "Obnovit účet"
+                    : account
+                      ? "Připojeno"
+                      : "Připojit Stremio"}
+              </span>
             </button>
           )}
           {!yt && (
@@ -349,6 +420,14 @@ export function Dashboard({
               "Účet nebo doplňky se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku."}
           </p>
         )}
+        {!yt && (syncError || account?.missing.length) ? (
+          <button className="sync-warning" onClick={() => setPanel("stremio")}>
+            {syncError
+              ? "Stremio se nepodařilo obnovit."
+              : "Stremio nenačetlo " + account?.missing.join(" a ") + "."}{" "}
+            Zkontrolovat připojení
+          </button>
+        ) : null}
         {yt ? (
           <MediaCatalog value={media}>
             <YouTube
@@ -363,12 +442,7 @@ export function Dashboard({
             key={selected.id}
             movie={selected}
             actions={actions}
-            addons={[
-              ...addons,
-              ...(account?.addons || []).filter(
-                (a) => !addons.some((b) => b.base === a.base),
-              ),
-            ]}
+            addons={sources}
             back={() => select(undefined)}
             connect={() => setPanel("addons")}
           />
@@ -384,7 +458,13 @@ export function Dashboard({
       {panel && (
         <Modal close={() => setPanel(undefined)}>
           {panel === "stremio" ? (
-            <StremioLink account={account} change={updateAccount} />
+            <StremioLink
+              key={owner}
+              account={account}
+              signed={!!user}
+              failed={!!syncError}
+              change={updateAccount}
+            />
           ) : panel === "login" ? (
             <Login google={google} />
           ) : panel === "account" ? (
@@ -408,7 +488,18 @@ export function Dashboard({
               </button>
             </div>
           ) : panel === "addons" ? (
-            <Addons addons={addons} signed={!!user} save={change} />
+            <Addons
+              addons={addons}
+              deviceAddons={deviceAddons}
+              signed={!!user}
+              save={change}
+              account={account}
+              failed={!!syncError}
+              loading={restoring || isPending}
+              refresh={async () => {
+                await Promise.all([updateAccount("sync"), refresh()]);
+              }}
+            />
           ) : (
             <OwnVideo play={actions.play} />
           )}

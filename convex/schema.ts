@@ -15,6 +15,10 @@ export default defineSchema({
     .index("by_code", ["code"])
     .index("by_proof", ["proof"])
     .index("by_expiry", ["expires"]),
+  stremio: defineTable({
+    owner: v.string(),
+    data: v.string(),
+  }).index("by_owner", ["owner"]),
   addons: defineTable({
     owner: v.string(),
     id: v.string(),

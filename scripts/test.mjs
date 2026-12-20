@@ -51,6 +51,8 @@ try {
     "src/lib/media.ts",
   ])
     cpSync(path, join(dir, path), { recursive: true });
+  // Replace only the outbound transport in the temporary, isolated backend.
+  cpSync("tests/fixtures/stremio.ts", join(dir, "convex/stremioApi.ts"));
   symlinkSync(resolve("node_modules"), join(dir, "node_modules"), "dir");
   const key = execFileSync(binary, ["keygen", "admin-key", ...backendOptions], {
     encoding: "utf8",

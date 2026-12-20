@@ -394,32 +394,6 @@ test("Stremio device response loads the library and uses its addon until disconn
     expect(url.searchParams.get("code")).toBe(code);
     return route.fulfill({ json: { result: { authKey } } });
   });
-  const responses: Record<string, unknown> = {
-    getUser: { _id: "tester", email: "example@example.org" },
-    addonCollectionGet: {
-      addons: [
-        {
-          transportUrl: "https://addon.example/manifest.json",
-          manifest: { name: "Example", resources: ["stream"] },
-        },
-        {
-          transportUrl: "https://other.example/manifest.json",
-          manifest: { name: "Ignore", resources: ["catalog"] },
-        },
-      ],
-    },
-    datastoreGet: [
-      { _id: "tt111", name: "Linked movie", type: "movie", removed: false },
-      { _id: "tt333", name: "Deleted movie", type: "movie", removed: true },
-    ],
-  };
-  await page.route("https://api.strem.io/api/**", (route) => {
-    const req = route.request();
-    expect(req.postDataJSON().authKey).toBe(authKey);
-    return route.fulfill({
-      json: { result: responses[req.url().split("/").at(-1)!] },
-    });
-  });
   await page.route("https://addon.example/**", (route) => {
     if (route.request().url().endsWith("media.webm")) return serveMovie(route);
     expect(route.request().url()).toBe(
@@ -437,6 +411,21 @@ test("Stremio device response loads the library and uses its addon until disconn
     page.getByRole("link", { name: "Přihlásit se ve Stremiu" }),
   ).toHaveAttribute("href", "https://link.stremio.com/" + code);
   await expect(button(page, "Účet Stremio")).toBeVisible({ timeout: 10000 });
+  const cookie = (await page.context().cookies()).find(
+    (c) => c.name === "teslos.stremio",
+  );
+  expect(cookie?.httpOnly).toBe(true);
+  expect(cookie?.expires).toBeGreaterThan(Date.now() / 1000);
+  expect(cookie?.value).not.toContain(authKey);
+  await page.reload();
+  await expect(button(page, "Účet Stremio")).toBeVisible();
+  await button(page, "Doplňky").click();
+  const dialog = page.getByRole("dialog");
+  await expect(dialog.getByText("Example", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Other", { exact: true })).toBeVisible();
+  await expect(dialog.getByText("Subtitles", { exact: true })).toBeVisible();
+  await expect(dialog.getByText(/Unsafe|Duplicate/)).toHaveCount(0);
+  await button(page, "Zavřít").click();
   await button(page, "Knihovna").click();
   await expect(page.getByText("Deleted movie")).toHaveCount(0);
   await button(page, "Linked movie").click();
@@ -445,12 +434,116 @@ test("Stremio device response loads the library and uses its addon until disconn
   await button(page, "Zpět").click();
   await button(page, "Účet Stremio").click();
   await expect(page.getByText("Doplňky se streamy · 1")).toBeVisible();
+  let partial = true;
+  await page.route("**/api/auth/stremio/session", async (route) => {
+    const response = await route.fetch();
+    const data = await response.json();
+    if (data) {
+      data.addons = [];
+      data.missing = partial ? ["doplňky"] : [];
+    }
+    return route.fulfill({ response, json: data });
+  });
+  await button(page, "Obnovit knihovnu a doplňky").click();
+  await expect(dialog.getByText("Nepodařilo se načíst doplňky.")).toBeVisible();
+  await expect(dialog.getByText("Doplňky se streamy · 1")).toBeVisible();
+  partial = false;
+  await button(page, "Obnovit knihovnu a doplňky").click();
+  await expect(dialog.getByText("Doplňky se streamy · 0")).toBeVisible();
   await button(page, "Odpojit na této obrazovce").click();
   await expect(button(page, "Připojit Stremio")).toBeVisible();
   await expect(page.getByText("Linked movie")).toHaveCount(0);
+  await page.reload();
+  await expect(button(page, "Připojit Stremio")).toBeEnabled();
+  expect(
+    (await page.context().cookies()).some((c) => c.name === "teslos.stremio"),
+  ).toBe(false);
   expect(
     await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
   ).not.toContain(authKey);
+});
+
+test("Stremio follows a signed-in account across devices and stays isolated", async ({
+  page,
+  browser,
+}) => {
+  const other = await browser.newPage();
+  const session = (
+    device: Page,
+    owner: string | null,
+    task: string,
+    authKey?: string,
+  ) =>
+    device.request.post("http://localhost:3100/api/auth/stremio/session", {
+      headers,
+      data: { owner, task, authKey },
+    });
+  const authKey = "test-key-only-in-memory";
+  const credentials = {
+    email: "link" + Date.now() + "@example.com",
+    password: "local-test-password",
+  };
+  expect((await session(page, null, "connect", authKey)).ok()).toBeTruthy();
+  const signed = await page.request.post("/api/auth/sign-up/email", {
+    headers,
+    data: { ...credentials, name: "tester" },
+  });
+  const owner = (await signed.json()).user.id;
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "addons",
+      JSON.stringify([{ name: "Local", base: "https://local.example" }]),
+    ),
+  );
+  await catalog(page);
+  await button(page, "Účet Stremio").click();
+  await button(page, "Převést připojení k účtu TeslOS").click();
+  await expect(button(page, "Odpojit Stremio od účtu")).toBeEnabled();
+  await button(page, "Zavřít").click();
+  await button(page, "Doplňky").click();
+  await button(page, "Přidat k účtu Local").click();
+  await expect(button(page, "Odebrat Local")).toBeVisible();
+  await button(page, "Zavřít").click();
+  await button(page, "Účet Stremio").click();
+  expect((await session(other, owner, "sync")).status()).toBe(409);
+  expect(await (await session(other, null, "sync")).json()).toBeNull();
+  const login = await other.request.post(
+    "http://localhost:3100/api/auth/sign-in/email",
+    { headers, data: credentials },
+  );
+  expect(login.ok()).toBeTruthy();
+  const restored = await session(other, owner, "sync");
+  expect(await restored.text()).not.toContain(authKey);
+  expect((await restored.json()).addons).toHaveLength(3);
+  await catalog(other);
+  await expect(button(other, "Účet Stremio")).toBeVisible();
+  await button(other, "Doplňky").click();
+  await expect(
+    other.getByRole("dialog").getByText("Example", { exact: true }),
+  ).toBeVisible();
+  await expect(button(other, "Odebrat Local")).toBeVisible();
+  await button(other, "Zavřít").click();
+  await button(other, "Účet").click();
+  await button(other, "Odhlásit zařízení").click();
+  await expect(button(other, "Připojit Stremio")).toBeEnabled();
+  await button(page, "Odpojit Stremio od účtu").click();
+  await expect(button(page, "Připojit Stremio")).toBeEnabled();
+  expect(await (await session(page, owner, "sync")).json()).toBeNull();
+  await other.close();
+});
+
+test("Stremio artwork keeps color in the hero and on focused cards", async ({
+  page,
+}) => {
+  await catalog(page);
+  await expect(page.locator("nav img")).toHaveAttribute("src", "/stremio.png");
+  await expect(page.locator(".art")).toHaveCSS("filter", "none");
+  const poster = page.locator(".poster").first();
+  const cover = poster.locator(".cover");
+  await expect(cover).toHaveCSS("filter", "none");
+  await poster.focus();
+  await poster.hover();
+  await expect(cover).not.toHaveCSS("filter", /grayscale/);
 });
 
 test("YouTube search, filters, channel uploads and paging", async ({
@@ -488,6 +581,11 @@ test("YouTube search, filters, channel uploads and paging", async ({
   await search.fill("documentary");
   await search.press("Enter");
   await expect(page.locator(".grid").getByText("First clip")).toBeVisible();
+  await page.locator(".grid .cover").first().hover();
+  await expect(page.locator(".grid .cover").first()).not.toHaveCSS(
+    "filter",
+    /grayscale/,
+  );
   await button(page, "Videa").click();
   await expect(page.locator(".author")).toHaveCount(0);
   await button(page, "Kanály").click();

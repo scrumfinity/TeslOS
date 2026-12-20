@@ -1,17 +1,22 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import QRCode from "qrcode";
-import { Check, ExternalLink, RefreshCw, Unlink } from "lucide-react";
+import { ExternalLink, RefreshCw, Unlink } from "lucide-react";
 import {
   beginStremio,
   checkStremio,
   type StremioAccount,
+  type StremioTask,
 } from "@/lib/stremio-account";
 export function StremioLink({
   account,
   change,
+  signed,
+  failed,
 }: {
-  account?: StremioAccount;
-  change: (value?: StremioAccount) => void;
+  account?: StremioAccount | null;
+  signed: boolean;
+  failed: boolean;
+  change: (task: StremioTask, key?: string) => Promise<void>;
 }) {
   const [ticket, setTicket] = useState<{
     link: string;
@@ -21,9 +26,19 @@ export function StremioLink({
   const [attempt, retry] = useState(0);
   const [warning, warn] = useState("");
   const [busy, setBusy] = useState(false);
-  const refresh = useRef<AbortController | null>(null);
+  async function run(task: StremioTask) {
+    setBusy(true);
+    warn("");
+    try {
+      await change(task);
+    } catch {
+      warn("Změnu se nepodařilo dokončit. Zkontrolujte připojení.");
+    } finally {
+      setBusy(false);
+    }
+  }
   useEffect(() => {
-    if (account) return () => refresh.current?.abort();
+    if (account || failed) return;
     const ctrl = new AbortController(),
       signal = ctrl.signal;
     let timer: ReturnType<typeof setTimeout>;
@@ -46,7 +61,7 @@ export function StremioLink({
           try {
             const connected = await checkStremio(ticket.code, signal);
             if (signal.aborted) return;
-            if (connected) change(connected);
+            if (connected) await change("connect", connected);
             else timer = setTimeout(poll, 3000);
           } catch {
             if (!signal.aborted)
@@ -64,51 +79,55 @@ export function StremioLink({
       ctrl.abort();
       clearTimeout(timer);
     };
-  }, [account, attempt, change]);
-  if (account)
+  }, [account, failed, attempt, change]);
+  if (account || failed)
     return (
       <div className="stack">
         <h2>Účet Stremio</h2>
-        <p>{account.name}</p>
-        <strong>Tituly v knihovně · {account.library.length}</strong>
-        <strong>Doplňky se streamy · {account.addons.length}</strong>
-        {account.addons.map((a) => (
-          <div className="line" key={a.base}>
-            <Check />
-            {a.name}
-          </div>
-        ))}
-        {account.missing.length > 0 && (
+        {account && (
+          <>
+            <p>{account.name}</p>
+            <strong>Tituly v knihovně · {account.library.length}</strong>
+            <strong>
+              Doplňky se streamy ·{" "}
+              {account.addons.filter((a) => a.kind === "Streamy").length}
+            </strong>
+            {account.missing.length > 0 && (
+              <p role="alert">
+                Nepodařilo se načíst {account.missing.join(" a ")}.
+              </p>
+            )}
+            <small>
+              {account.device
+                ? "Připojení je uložené v tomto prohlížeči na 30 dní."
+                : "Připojení je uložené u vašeho účtu TeslOS."}
+            </small>
+            {account.device && signed && (
+              <button
+                disabled={busy}
+                className="primary"
+                onClick={() => run("save")}
+              >
+                Převést připojení k účtu TeslOS
+              </button>
+            )}
+          </>
+        )}
+        {failed && (
           <p role="alert">
-            Nepodařilo se načíst {account.missing.join(" a ")}.
+            Stremio neodpovědělo nebo platnost přihlášení vypršela. Zkuste
+            obnovit účet, případně ho odpojte a znovu připojte.
           </p>
         )}
-        <small>Připojení platí do obnovení nebo zavření této stránky.</small>
         {warning && <p role="alert">{warning}</p>}
-        <button
-          className="soft"
-          disabled={busy}
-          onClick={async () => {
-            const ctrl = new AbortController();
-            refresh.current = ctrl;
-            setBusy(true);
-            warn("");
-            try {
-              const result = await account.refresh(ctrl.signal);
-              if (!ctrl.signal.aborted) change(result);
-            } catch {
-              warn("Obnovení se nezdařilo. Zkuste účet znovu připojit.");
-            } finally {
-              setBusy(false);
-            }
-          }}
-        >
-          <RefreshCw />
-          Obnovit knihovnu a doplňky
+        <button className="soft" disabled={busy} onClick={() => run("sync")}>
+          <RefreshCw /> Obnovit knihovnu a doplňky
         </button>
-        <button disabled={busy} onClick={() => change()}>
-          <Unlink />
-          Odpojit na této obrazovce
+        <button disabled={busy} onClick={() => run("disconnect")}>
+          <Unlink />{" "}
+          {account?.device || !signed
+            ? "Odpojit na této obrazovce"
+            : "Odpojit Stremio od účtu"}
         </button>
       </div>
     );
@@ -150,8 +169,9 @@ export function StremioLink({
             Otevřít Stremio <ExternalLink size={16} />
           </a>
           <small>
-            TeslOS načte knihovnu a doplňky pro tuto stránku. Heslo zadáváte jen
-            u Stremia.
+            TeslOS načte knihovnu a doplňky. Připojení uloží šifrovaně{" "}
+            {signed ? "k vašemu účtu TeslOS" : "na 30 dní do tohoto prohlížeče"}
+            . Heslo zadáváte jen u Stremia.
           </small>
         </>
       ) : (
