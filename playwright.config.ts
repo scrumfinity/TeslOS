@@ -7,7 +7,12 @@ export default defineConfig({
   webServer: {
     command: "npm start -- -p 3100 -H localhost",
     url: "http://localhost:3100",
-    env: { TESLOS_E2E: "1" },
+    env: {
+      TESLOS_E2E: "1",
+      TESLOS_PUBLIC_MEDIA: JSON.stringify({
+        demo123film: { video: "https://studio.example/test.webm" },
+      }),
+    },
     reuseExistingServer: false,
   },
 });

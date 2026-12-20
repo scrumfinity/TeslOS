@@ -1,6 +1,10 @@
 import type { NextConfig } from "next";
 export default {
   devIndicators: false,
+  images: {
+    remotePatterns: [new URL("https://yt3.ggpht.com/*")],
+    maximumRedirects: 0,
+  },
   async headers() {
     return [
       {

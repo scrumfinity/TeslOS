@@ -1,4 +1,5 @@
 import { useRef, useState } from "react";
+import { openMovies } from "@/lib/open-movies";
 import useSWR from "swr";
 import {
   Bookmark,
@@ -13,7 +14,6 @@ import {
 import {
   catalog,
   detail,
-  openFilms,
   streams,
   type Movie,
   type Addon,
@@ -178,20 +178,43 @@ export function Board({
   query,
   actions,
   library,
+  remote,
 }: {
   query: string;
   actions: Actions;
   library: boolean;
+  remote?: Movie[];
 }) {
-  const { data: open } = useSWR("open", () =>
-    Promise.all(Object.keys(openFilms).map((id) => detail("movie", id))),
+  const { data: open } = useSWR(library ? null : "open", async () => {
+    const results = await Promise.allSettled(
+      openMovies.map((m) => detail("movie", m.imdb)),
+    );
+    return results.flatMap((r, i) =>
+      r.status === "fulfilled" && r.value.id === openMovies[i].imdb
+        ? [r.value]
+        : [],
+    );
+  });
+  const playable = open?.filter((m) =>
+    m.name.toLowerCase().includes(query.toLowerCase()),
   );
+  const matching = (remote ?? []).filter((m) =>
+    m.name.toLowerCase().includes(query.toLowerCase()),
+  );
+  const remoteRow = matching.length ? (
+    <Row title="Knihovna Stremio" items={matching} actions={actions} />
+  ) : null;
   if (library) {
     const items = actions.saved.filter((x) =>
       x.name.toLowerCase().includes(query.toLowerCase()),
     );
-    return items.length ? (
-      <Row title="Moje knihovna" actions={actions} items={items} />
+    return items.length || remoteRow ? (
+      <>
+        {remoteRow}
+        {items.length > 0 && (
+          <Row title="Moje knihovna" actions={actions} items={items} />
+        )}
+      </>
     ) : (
       <div className="empty">
         <Bookmark />
@@ -204,6 +227,10 @@ export function Board({
   return (
     <>
       {!query && <Hero actions={actions} />}
+      {remoteRow}
+      {playable && playable.length > 0 && (
+        <Row title="Volně k přehrání" items={playable} actions={actions} />
+      )}
       <CatalogRow
         path={"movie/top" + extra}
         title={query ? "Filmy" : "Populární filmy"}
@@ -216,9 +243,6 @@ export function Board({
       />
       {!query && (
         <>
-          {open && (
-            <Row title="Volně k přehrání" items={open} actions={actions} />
-          )}
           <CatalogRow path="movie/year" title="Nové filmy" actions={actions} />
           <CatalogRow
             path="series/year"
@@ -251,7 +275,7 @@ function StreamList({
   const sources = (data ?? []).flatMap((r) =>
     r.status === "fulfilled" ? r.value : [],
   );
-  const open = openFilms[id];
+  const open = openMovies.find((m) => m.imdb === id);
   if (open) sources.unshift(open);
   const trailer = movie.trailerStreams[0]?.ytId || movie.trailers[0]?.source;
   return (
@@ -299,11 +323,11 @@ function StreamList({
         <small>
           Blender Foundation ·{" "}
           <a
-            href="https://creativecommons.org/licenses/by/3.0/"
+            href={"https://creativecommons.org/licenses/" + open.license + "/"}
             target="_blank"
             rel="noreferrer"
           >
-            CC BY 3.0
+            CC {open.license.replace("/", " ").toUpperCase()}
           </a>{" "}
           · Wikimedia Commons
         </small>

@@ -16,6 +16,12 @@ export const addonSchema = z.object({
 });
 export type Addon = z.infer<typeof addonSchema>;
 const youtubeID = z.string().regex(/^[\w-]{11}$/);
+// Only public, independently hosted files may appear here. Every client can see these URLs.
+export const publicMedia = z.record(
+  youtubeID,
+  z.object({ video: https, audio: https.optional() }),
+);
+export type PublicMedia = z.infer<typeof publicMedia>;
 const id = z.string().regex(/^[\w:-]+$/);
 const episode = z.object({
   id,
@@ -26,7 +32,7 @@ const episode = z.object({
   overview: z.string().nullish(),
   thumbnail: https.nullish().catch(undefined),
 });
-const movie = z.object({
+export const movie = z.object({
   id,
   type: z.enum(["movie", "series"]),
   name: z.string(),
@@ -51,18 +57,6 @@ export type Source = {
   yt?: string;
 };
 export type Episode = z.infer<typeof episode>;
-export const openFilms: Record<string, Source> = {
-  tt1254207: {
-    title: "Big Buck Bunny",
-    video:
-      "https://upload.wikimedia.org/wikipedia/commons/8/88/Big_Buck_Bunny_alt.webm",
-  },
-  tt0807840: {
-    title: "Elephants Dream",
-    video:
-      "https://upload.wikimedia.org/wikipedia/commons/a/a2/Elephants_Dream_%282006%29.webm",
-  },
-};
 async function json(url: string) {
   const result = await fetch(url, {
     credentials: "omit",
@@ -124,29 +118,30 @@ export async function streams(
   const data = await json(
     addon.base + "/stream/" + type + "/" + id.parse(key) + ".json",
   );
-  const list = z
-    .array(
-      z.object({
-        url: z.string().optional(),
-        ytId: z.string().optional(),
-        title: z.string().optional(),
-        name: z.string().optional(),
-        description: z.string().optional(),
-      }),
-    )
-    .parse(data.streams);
-  return list.flatMap((s): Source[] => {
+  const entry = z.object({
+    url: https.optional().catch(undefined),
+    ytId: youtubeID.optional().catch(undefined),
+    title: z.string().nullish(),
+    name: z.string().nullish(),
+    description: z.string().nullish(),
+  });
+  const list = z.array(z.unknown()).parse(data.streams);
+  return list.flatMap((item): Source[] => {
+    const s = entry.safeParse(item).data;
+    if (!s) return [];
     const title = [addon.name, s.name, s.title || s.description]
       .filter(Boolean)
       .join(" · ");
-    if (https.safeParse(s.url).success) return [{ title, video: s.url }];
-    if (youtubeID.safeParse(s.ytId).success) return [{ title, yt: s.ytId }];
+    if (s.url) return [{ title, video: s.url }];
+    if (s.ytId) return [{ title, yt: s.ytId }];
     return [];
   });
 }
 export function youtubeLink(input: string) {
   const value = input.trim();
-  if (youtubeID.safeParse(value).success) return value;
+  // Keep ordinary eleven-letter searches such as "documentary" searchable.
+  if (youtubeID.safeParse(value).success && /[0-9_-]|[a-z][A-Z]/.test(value))
+    return value;
   try {
     const u = new URL(value);
     const host = u.hostname.replace(/^(www\.|m\.|music\.)/, "");

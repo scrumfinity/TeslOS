@@ -15,7 +15,8 @@ import {
   UserRound,
   X,
   MonitorPlay,
-  ExternalLink,
+  Link2,
+  Check,
 } from "lucide-react";
 import { authClient } from "@/lib/client";
 import {
@@ -23,66 +24,18 @@ import {
   youtubeLink,
   type Addon,
   type Source,
+  type PublicMedia,
   type Movie,
 } from "@/lib/media";
 import { Addons, OwnVideo } from "./sources";
+import { StremioLink } from "./stremio-link";
+import type { StremioAccount } from "@/lib/stremio-account";
 import { Login } from "./login";
 import { Board, Detail } from "./stremio";
 import { Fullscreen, Player } from "./player";
 
-import { openMovies, releaseFor } from "@/lib/open-movies";
-type VideoResult = { yt: string; title: string; channel: string };
-function YouTube({
-  query,
-  play,
-}: {
-  query: string;
-  play: (s: Source) => void;
-}) {
-  const { data, error } = useSWR(
-    query ? "/api/youtube?q=" + encodeURIComponent(query) : null,
-    async (url) => {
-      const response = await fetch(url),
-        result = await response.json();
-      if (!response.ok) throw Error(result.error);
-      return result as VideoResult[];
-    },
-    { shouldRetryOnError: false, revalidateOnFocus: false },
-  );
-  const list = query ? data : openMovies;
-  return (
-    <section className="yt">
-      <h2>{query ? "Výsledky hledání" : "Krátké filmy"}</h2>
-      {error ? (
-        <p role="alert">{error.message}</p>
-      ) : !list ? (
-        <p>Vyhledávám…</p>
-      ) : !list.length ? (
-        <p>Bez výsledků.</p>
-      ) : (
-        <div className="grid">
-          {list.map((v) => (
-            <button key={v.yt} className="poster" onClick={() => play(v)}>
-              <div
-                className="cover"
-                style={{
-                  backgroundImage:
-                    "url(https://i.ytimg.com/vi/" + v.yt + "/hqdefault.jpg)",
-                }}
-              />
-              <strong>{v.title}</strong>
-              <small>
-                {v.channel} ·{" "}
-                {releaseFor(v.yt) ? "Canvas · Wikimedia Commons" : "YouTube ↗"}
-              </small>
-            </button>
-          ))}
-        </div>
-      )}
-    </section>
-  );
-}
-
+import { releaseFor } from "@/lib/open-movies";
+import { YouTube, MediaCatalog } from "./youtube";
 function Modal({
   children,
   close,
@@ -121,11 +74,13 @@ function local<T>(key: string, fallback: T): T {
   }
 }
 type Screen = "Stremio" | "YouTube" | "Knihovna";
-type Panel = "login" | "account" | "addons" | "file";
+type Panel = "stremio" | "login" | "account" | "addons" | "file";
 export function Dashboard({
+  media,
   google,
   failed,
 }: {
+  media: PublicMedia;
   google: boolean;
   failed: boolean;
 }) {
@@ -135,12 +90,20 @@ export function Dashboard({
     error: authError,
   } = authClient.useSession();
   const user = session?.user;
-  const [screen, setScreen] = useState<Screen>("Stremio");
   const [panel, setPanel] = useState<Panel>();
+  const [account, setAccount] = useState<StremioAccount>();
+  const updateAccount = useCallback((a?: StremioAccount) => {
+    setAccount(a);
+    setPanel(undefined);
+  }, []);
+  const [screen, setScreen] = useState<Screen>("Stremio");
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
-  const [player, setPlayer] = useState<Source & { video: string }>();
-  const [external, setExternal] = useState<Source>();
+  const [player, setPlayer] = useState<
+    Source & ({ video: string } | { yt: string })
+  >();
+
+  const [view, setView] = useState(0);
   const [query, search] = useState(""),
     [input, setInput] = useState("");
   const [warning, setWarning] = useState(
@@ -185,6 +148,7 @@ export function Dashboard({
   }
   function go(page: Screen) {
     setScreen(page);
+    setView((v) => v + 1);
     select(undefined);
     search("");
     setInput("");
@@ -201,7 +165,7 @@ export function Dashboard({
       const release = s.yt && releaseFor(s.yt);
       if (s.video) setPlayer({ ...s, video: s.video });
       else if (release) setPlayer({ ...release, yt: s.yt });
-      else if (s.yt) setExternal(s);
+      else if (s.yt) setPlayer({ ...s, ...media[s.yt], yt: s.yt });
     },
     save: (m: Movie) => {
       const list = saved.some((a) => a.id === m.id)
@@ -222,14 +186,14 @@ export function Dashboard({
   }, [player]);
   useEffect(() => {
     function key(e: KeyboardEvent) {
-      if (e.key === "Escape" && !panel && !external) {
+      if (e.key === "Escape" && !panel) {
         if (player) closePlayer();
         else select(undefined);
       }
     }
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
-  }, [player, panel, external, closePlayer]);
+  }, [player, panel, closePlayer]);
   const yt = screen === "YouTube";
   return (
     <div className={"shell" + (collapsed ? " slim" : "")}>
@@ -309,6 +273,7 @@ export function Dashboard({
               }
               select(undefined);
               search(value);
+              setView((v) => v + 1);
               window.scrollTo(0, 0);
             }}
           >
@@ -336,6 +301,16 @@ export function Dashboard({
               </button>
             )}
           </form>
+          {!yt && (
+            <button
+              className="soft connect account-link"
+              aria-label={account ? "Účet Stremio" : "Připojit Stremio"}
+              onClick={() => setPanel("stremio")}
+            >
+              {account ? <Check size={18} /> : <Link2 size={18} />}
+              <span>{account ? "Připojeno" : "Připojit Stremio"}</span>
+            </button>
+          )}
           {!yt && (
             <button
               className="soft connect"
@@ -369,13 +344,25 @@ export function Dashboard({
           </p>
         )}
         {yt ? (
-          <YouTube query={query} play={actions.play} />
+          <MediaCatalog value={media}>
+            <YouTube
+              key={view}
+              query={query}
+              play={actions.play}
+              home={() => go("YouTube")}
+            />
+          </MediaCatalog>
         ) : selected ? (
           <Detail
             key={selected.id}
             movie={selected}
             actions={actions}
-            addons={addons}
+            addons={[
+              ...addons,
+              ...(account?.addons || []).filter(
+                (a) => !addons.some((b) => b.base === a.base),
+              ),
+            ]}
             back={() => select(undefined)}
             connect={() => setPanel("addons")}
           />
@@ -384,12 +371,15 @@ export function Dashboard({
             query={query}
             actions={actions}
             library={screen === "Knihovna"}
+            remote={account?.library}
           />
         )}
       </main>
       {panel && (
         <Modal close={() => setPanel(undefined)}>
-          {panel === "login" ? (
+          {panel === "stremio" ? (
+            <StremioLink account={account} change={updateAccount} />
+          ) : panel === "login" ? (
             <Login google={google} />
           ) : panel === "account" ? (
             <div className="stack">
@@ -418,36 +408,16 @@ export function Dashboard({
           )}
         </Modal>
       )}
-      {external && (
-        <Modal close={() => setExternal(undefined)}>
-          <div className="stack">
-            <h2>{external.title}</h2>
-            <p>
-              Pro tenhle titul nemáme přímý zdroj. YouTube neposkytuje snímky
-              pro canvas.
-            </p>
-            <button
-              className="primary"
-              onClick={() => {
-                setExternal(undefined);
-                setPanel("file");
-              }}
-            >
-              <FileVideo />
-              Vybrat zdroj pro canvas
-            </button>
-            <a
-              className="soft"
-              href={"https://www.youtube.com/watch?v=" + external.yt}
-              target="_blank"
-              rel="noreferrer"
-            >
-              Otevřít na YouTube <ExternalLink size={17} />
-            </a>
-          </div>
-        </Modal>
+      {player && (
+        <Player
+          source={player}
+          close={closePlayer}
+          chooseFile={() => {
+            closePlayer();
+            setPanel("file");
+          }}
+        />
       )}
-      {player && <Player source={player} close={closePlayer} />}
     </div>
   );
 }

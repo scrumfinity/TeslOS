@@ -166,19 +166,37 @@ async function verifyPlayback(page: Page) {
       { timeout: 8000 },
     )
     .toBeGreaterThan(0.4);
-  const state = await page.evaluate(() => {
+  const state = await page.evaluate(async () => {
     const video = document.querySelector("video")!,
       audio = document.querySelector("audio")!,
       canvas = document.querySelector("canvas")!;
-    const pixels = canvas.getContext("2d")!.getImageData(0, 0, 100, 80).data;
+    const sample = () =>
+      canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height)
+        .data;
+    const pixels = sample();
+    const context = new AudioContext();
+    await context.resume();
+    const analyser = context.createAnalyser();
+    context.createMediaElementSource(audio).connect(analyser);
+    analyser.connect(context.destination);
+    const samples = new Float32Array(analyser.fftSize);
+    let audible = false;
+    for (let i = 0; i < 6; i++) {
+      await new Promise((resolve) => setTimeout(resolve, 70));
+      analyser.getFloatTimeDomainData(samples);
+      if (samples.some((v) => Math.abs(v) > 0.001)) audible = true;
+    }
+    const changed = sample().some((v, i) => pixels[i] !== v);
+    await context.close();
     return {
       drift: Math.abs(audio.currentTime - video.currentTime),
-      sound: !audio.muted && video.muted,
+      sound: audible && !audio.muted && video.muted,
+      changed,
       pixels: pixels.some((v, i) => i % 4 !== 3 && v > 60),
     };
   });
   expect(state.drift).toBeLessThan(0.28);
-  expect(state.sound && state.pixels).toBe(true);
+  expect(state).toMatchObject({ sound: true, pixels: true, changed: true });
   await button(page, "Pauza").click();
   await button(page, "Vpřed 10 sekund").click();
   await expect
@@ -264,17 +282,25 @@ test("open movie cards and recognized YouTube links render an independent canvas
   );
   await verifyPlayback(page);
 });
-test("unmatched YouTube links offer a local canvas source without loading an iframe", async ({
+test("YouTube links immediately start the official player and can switch to a local canvas source", async ({
   page,
 }) => {
   await catalog(page);
   await button(page, "YouTube").click();
+  await page.route("https://www.youtube.com/embed/**", (r) =>
+    r.fulfill({ contentType: "text/html", body: "Player" }),
+  );
   await page.getByLabel("Vyhledávání").fill("https://youtu.be/abc123def45");
   await page.getByLabel("Vyhledávání").press("Enter");
   await expect(
     page.getByRole("link", { name: "Otevřít na YouTube" }),
   ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
-  await expect(page.locator("iframe,canvas")).toHaveCount(0);
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect(page.locator("iframe")).toHaveAttribute(
+    "src",
+    "https://www.youtube.com/embed/abc123def45?autoplay=1&playsinline=1",
+  );
+  await expect(page.locator("canvas")).toHaveCount(0);
   await button(page, "Vybrat zdroj pro canvas").click();
   await page.locator("input[name=file]").setInputFiles(fixture);
   await button(page, "Přehrát").click();
@@ -322,4 +348,183 @@ test("invalid direct links and unreachable media show actionable errors", async 
   await button(page, "Přehrát").click();
   await expect(page.getByText(/Zdroj se nepodařilo přehrát/)).toBeVisible();
   await button(page, "Zavřít video").click();
+});
+
+test("separate uploaded sound file is decoded and stays synchronized", async ({
+  page,
+}) => {
+  await catalog(page);
+  await button(page, "Vlastní video").click();
+  await page.locator("input[name=file]").setInputFiles(fixture);
+  await page
+    .locator("input[name=audioFile]")
+    .setInputFiles("tests/fixtures/tone.ogg");
+  await button(page, "Přehrát").click();
+  await expect(page.locator("audio")).toHaveAttribute("src", /^blob:/);
+  expect(await page.locator("audio").getAttribute("src")).not.toBe(
+    await page.locator("video").getAttribute("src"),
+  );
+  await verifyPlayback(page);
+});
+
+test("Stremio device response loads the library and uses its addon until disconnected", async ({
+  page,
+}) => {
+  const code = "TESTCODE",
+    authKey = "test-key-only-in-memory";
+  await page.route("https://link.stremio.com/api/v2/**", (route) => {
+    const url = new URL(route.request().url());
+    if (url.pathname.endsWith("/create"))
+      return route.fulfill({
+        json: { result: { code, link: "https://link.stremio.com/" + code } },
+      });
+    expect(url.searchParams.get("code")).toBe(code);
+    return route.fulfill({ json: { result: { authKey } } });
+  });
+  const responses: Record<string, unknown> = {
+    getUser: { _id: "tester", email: "example@example.org" },
+    addonCollectionGet: {
+      addons: [
+        {
+          transportUrl: "https://addon.example/manifest.json",
+          manifest: { name: "Example", resources: ["stream"] },
+        },
+        {
+          transportUrl: "https://other.example/manifest.json",
+          manifest: { name: "Ignore", resources: ["catalog"] },
+        },
+      ],
+    },
+    datastoreGet: [
+      { _id: "tt111", name: "Linked movie", type: "movie", removed: false },
+      { _id: "tt333", name: "Deleted movie", type: "movie", removed: true },
+    ],
+  };
+  await page.route("https://api.strem.io/api/**", (route) => {
+    const req = route.request();
+    expect(req.postDataJSON().authKey).toBe(authKey);
+    return route.fulfill({
+      json: { result: responses[req.url().split("/").at(-1)!] },
+    });
+  });
+  await page.route("https://addon.example/**", (route) => {
+    if (route.request().url().endsWith("media.webm")) return serveMovie(route);
+    expect(route.request().url()).toBe(
+      "https://addon.example/stream/movie/tt111.json",
+    );
+    return route.fulfill({
+      json: {
+        streams: [{ url: "https://addon.example/media.webm", title: "WebM" }],
+      },
+    });
+  });
+  await catalog(page);
+  await button(page, "Připojit Stremio").click();
+  await expect(
+    page.getByRole("link", { name: "Přihlásit se ve Stremiu" }),
+  ).toHaveAttribute("href", "https://link.stremio.com/" + code);
+  await expect(button(page, "Účet Stremio")).toBeVisible({ timeout: 10000 });
+  await button(page, "Knihovna").click();
+  await expect(page.getByText("Deleted movie")).toHaveCount(0);
+  await button(page, "Linked movie").click();
+  await button(page, "Example · WebM").click();
+  await verifyPlayback(page);
+  await button(page, "Zpět").click();
+  await button(page, "Účet Stremio").click();
+  await expect(page.getByText("Doplňky se streamy · 1")).toBeVisible();
+  await button(page, "Odpojit na této obrazovce").click();
+  await expect(button(page, "Připojit Stremio")).toBeVisible();
+  await expect(page.getByText("Linked movie")).toHaveCount(0);
+  expect(
+    await page.evaluate(() => JSON.stringify([localStorage, sessionStorage])),
+  ).not.toContain(authKey);
+});
+
+test("YouTube search, filters, channel uploads and paging", async ({
+  page,
+}) => {
+  const id = "UCLA_DiR1FfKNvjuUpBHmylQ";
+  const channel = { id, title: "Space", handle: "@space", avatar: "" };
+  const video = {
+    yt: "abc123def45",
+    title: "First clip",
+    channel: "Space",
+    channelId: id,
+    thumbnail: "",
+    published: "2026-01-01",
+  };
+  await page.route("**/api/youtube?*", (route) => {
+    const args = new URL(route.request().url()).searchParams;
+    if (args.has("q")) expect(args.get("q")).toBe("documentary");
+    const kind = args.get("kind");
+    const more = args.has("page");
+    return route.fulfill({
+      json: {
+        channels: kind === "video" ? [] : [channel],
+        videos:
+          kind === "channel"
+            ? []
+            : [more ? { ...video, title: "Second clip" } : video],
+        next: more ? undefined : "next",
+      },
+    });
+  });
+  await catalog(page);
+  await button(page, "YouTube").click();
+  const search = page.getByLabel("Vyhledávání");
+  await search.fill("documentary");
+  await search.press("Enter");
+  await expect(page.locator(".grid").getByText("First clip")).toBeVisible();
+  await button(page, "Videa").click();
+  await expect(page.locator(".author")).toHaveCount(0);
+  await button(page, "Kanály").click();
+  await page.locator(".author").click();
+  await expect(
+    page.getByRole("heading", { name: "Nejnovější videa" }),
+  ).toBeVisible();
+  await button(page, "Další výsledky").click();
+  await expect(page.getByText("Second clip")).toBeVisible();
+  await button(page, "Předchozí").click();
+  await expect(page.getByText("First clip")).toBeVisible();
+  await button(page, "Zpět na výsledky").click();
+  await expect(button(page, "Kanály")).toBeVisible();
+});
+
+test("a publisher's independent media starts directly on canvas, restricted embeds link out", async ({
+  page,
+}) => {
+  const clip = {
+    yt: "demo123film",
+    title: "Publisher edition",
+    channel: "Studio",
+    channelId: "UCLA_DiR1FfKNvjuUpBHmylQ",
+    thumbnail: "",
+    published: "2026-01-01",
+  };
+  await page.route("https://studio.example/test.webm", serveMovie);
+  await page.route("**/api/youtube?*", (route) =>
+    route.fulfill({
+      json: {
+        channels: [],
+        videos: [
+          clip,
+          { ...clip, yt: "other123vid", title: "External", externalOnly: true },
+        ],
+      },
+    }),
+  );
+  await catalog(page);
+  await button(page, "YouTube").click();
+  const search = page.getByLabel("Vyhledávání");
+  await search.fill("test titles");
+  await search.press("Enter");
+  await expect(
+    page.getByRole("link", { name: /External · Otevřít na YouTube/ }),
+  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=other123vid");
+  await button(page, "Publisher edition · Canvas").click();
+  await expect(page.locator("video")).toHaveAttribute(
+    "src",
+    "https://studio.example/test.webm",
+  );
+  await verifyPlayback(page);
 });

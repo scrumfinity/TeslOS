@@ -9,11 +9,15 @@ import {
   VolumeX,
   X,
   ExternalLink,
+  FileVideo,
 } from "lucide-react";
 import type { Source } from "@/lib/media";
 import { releaseFor } from "@/lib/open-movies";
 type CanvasSource = Source & { video: string };
 
+function isCanvas(source: Source): source is CanvasSource {
+  return Boolean(source.video);
+}
 const clock = (time: number) =>
   [Math.floor(time / 3600), Math.floor(time / 60) % 60, Math.floor(time) % 60]
     .slice(time >= 3600 ? 0 : 1)
@@ -35,8 +39,10 @@ export function Fullscreen() {
 export function Player({
   source,
   close,
+  chooseFile,
 }: {
-  source: CanvasSource;
+  source: CanvasSource | (Source & { yt: string });
+  chooseFile: () => void;
   close: () => void;
 }) {
   const release = source.yt && releaseFor(source.yt);
@@ -58,8 +64,18 @@ export function Player({
             CC {release.license.replace("/", " ").toUpperCase()}
           </a>
         )}
+        {!source.video && (
+          <button
+            aria-label="Vybrat zdroj pro canvas"
+            title="Vybrat zdroj pro canvas"
+            onClick={chooseFile}
+          >
+            <FileVideo size={18} />
+          </button>
+        )}
         {source.yt && (
           <a
+            aria-label="Otevřít na YouTube"
             href={"https://www.youtube.com/watch?v=" + source.yt}
             target="_blank"
             rel="noreferrer"
@@ -69,7 +85,22 @@ export function Player({
         )}
         <Fullscreen />
       </div>
-      <CanvasPlayer source={source} />
+      {isCanvas(source) ? (
+        <CanvasPlayer source={source} />
+      ) : (
+        <iframe
+          className="youtube-player"
+          title={source.title}
+          src={
+            "https://www.youtube.com/embed/" +
+            source.yt +
+            "?autoplay=1&playsinline=1"
+          }
+          referrerPolicy="strict-origin-when-cross-origin"
+          allow="autoplay; encrypted-media; picture-in-picture; fullscreen"
+          allowFullScreen
+        />
+      )}
     </section>
   );
 }
@@ -97,6 +128,7 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
       frame = 0,
       attempt = 0;
     const hasCallback = typeof v.requestVideoFrameCallback === "function";
+    let lastCorrection = 0;
     let lastProgress = Date.now(),
       lastTime = 0;
     function pause() {
@@ -108,6 +140,7 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
       setWaiting(false);
     }
     function fail() {
+      if (!active) return;
       pause();
       setError(
         "Zdroj se nepodařilo přehrát. Zkontrolujte formát, zvukovou stopu a povolení CORS.",
@@ -137,11 +170,18 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
           return;
         }
       }
-      const canSeek = [v, a].every(
-        (m) => m.seekable.length && m.seekable.end(m.seekable.length - 1) > 0,
-      );
+      const canSeek =
+        Number.isFinite(v.duration) &&
+        [v, a].every(
+          (m) => m.seekable.length && m.seekable.end(m.seekable.length - 1) > 0,
+        );
       setSeekable(canSeek);
-      if (!wanted || v.seeking || a.seeking) return;
+      if (!wanted) return;
+      if (v.seeking || a.seeking) {
+        if (v.seeking && !a.seeking) a.pause();
+        if (a.seeking && !v.seeking) v.pause();
+        return;
+      }
       if (v.ended || a.ended) {
         pause();
         return;
@@ -158,8 +198,16 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
         return;
       }
       const drift = a.currentTime - v.currentTime;
-      if (canSeek && Math.abs(drift) > 0.28) v.currentTime = a.currentTime;
-      else
+      if (
+        canSeek &&
+        Math.abs(drift) > 0.14 &&
+        Date.now() - lastCorrection > 1000
+      ) {
+        lastCorrection = Date.now();
+        a.pause();
+        v.playbackRate = 1;
+        v.currentTime = a.currentTime;
+      } else
         v.playbackRate = Math.abs(drift) < 0.035 ? 1 : drift > 0 ? 1.05 : 0.95;
     }
     function play() {
@@ -190,8 +238,8 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
       a.currentTime = v.currentTime = target;
       setTime(target);
     };
-    v.onloadedmetadata = () => {
-      if (Number.isFinite(v.duration)) setDuration(v.duration);
+    v.ondurationchange = v.onloadedmetadata = () => {
+      setDuration(Number.isFinite(v.duration) ? v.duration : 0);
     };
     v.onseeked = draw;
     v.onloadeddata = draw;
@@ -199,10 +247,41 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
     v.onended = a.onended = pause;
     v.onwaiting = a.onwaiting = () => setWaiting(true);
     a.ontimeupdate = () => setTime(a.currentTime);
-    v.src = source.video;
-    a.src = source.audio || source.video;
+    const cleanup: Array<() => void> = [];
+    // Native playback covers progressive media and Safari HLS. On MSE browsers
+    // use an independent demuxer for each element; only the audio element is audible.
+    async function attach(media: HTMLMediaElement, url: string) {
+      if (
+        !/\.m3u8(?:[?#]|$)/i.test(url) ||
+        media.canPlayType("application/vnd.apple.mpegurl")
+      ) {
+        media.src = url;
+        return;
+      }
+      const { default: Hls } = await import("hls.js");
+      if (!active) return;
+      if (!Hls.isSupported()) throw Error("HLS");
+      const hls = new Hls({
+        maxBufferLength: 20,
+        backBufferLength: 10,
+        enableWorker: true,
+      });
+      cleanup.push(() => hls.destroy());
+      hls.on(Hls.Events.ERROR, (_, data) => {
+        if (data.fatal) fail();
+      });
+      hls.attachMedia(media);
+      hls.loadSource(url);
+    }
     tick();
-    play();
+    Promise.all([
+      attach(v, source.video),
+      attach(a, source.audio || source.video),
+    ])
+      .then(() => {
+        if (active) play();
+      })
+      .catch(fail);
     const timer = setInterval(sync, 160);
     function keys(e: KeyboardEvent) {
       if (e.target instanceof HTMLInputElement) return;
@@ -220,6 +299,7 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
       window.removeEventListener("keydown", keys);
       if (hasCallback) v.cancelVideoFrameCallback(frame);
       else cancelAnimationFrame(frame);
+      for (const destroy of cleanup) destroy();
       for (const media of [a, v]) {
         media.onerror =
           media.onended =

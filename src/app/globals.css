@@ -799,3 +799,132 @@ body:has(dialog[open], .player) {
     padding: 32px 21px;
   }
 }
+.yt.stack {
+  gap: 24px;
+  padding-top: 4px;
+}
+.yt .heading .author {
+  margin-right: auto;
+}
+.author {
+  justify-content: flex-start;
+  text-align: left;
+  min-width: 0;
+  max-width: 100%;
+  padding: 3px 6px;
+}
+.author strong,
+.author small {
+  display: block;
+}
+.author strong {
+  font-size: 17px;
+}
+.author small {
+  font-weight: 400;
+  margin-top: 3px;
+}
+.youtube-player {
+  width: 100%;
+  border: 0;
+  min-height: 200px;
+  flex: 1;
+}
+.author .avatar img {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+}
+.author .avatar {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 43px;
+  height: 43px;
+  background: #282828 center/cover;
+  flex: none;
+  border-radius: 50%;
+}
+.yt .clip {
+  min-width: 0;
+}
+.yt .rail .clip {
+  flex: 0 0 clamp(232px, 24vw, 400px);
+  scroll-snap-align: start;
+}
+.yt .poster {
+  width: 100%;
+  min-width: 0;
+}
+.yt .poster strong {
+  white-space: normal;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  line-height: 1.42;
+  text-align: left;
+}
+.yt .cover {
+  display: flex;
+  align-items: flex-end;
+  justify-content: flex-end;
+  padding: 9px;
+}
+.yt .poster:hover .cover {
+  filter: brightness(1.15);
+}
+.yt .tag {
+  font-size: 12px;
+  border-radius: 6px;
+  background: #050505dc;
+  color: white;
+  padding: 4px 8px;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+}
+.yt .byline,
+.yt .clip small {
+  font-size: 13px;
+  font-weight: 400;
+  color: var(--muted);
+  padding: 4px 0;
+  min-height: 28px;
+  justify-content: flex-start;
+  display: block;
+}
+.yt .byline:hover {
+  background: none;
+  text-decoration: underline;
+  color: white;
+}
+.yt .back-channel {
+  align-self: flex-start;
+}
+@media (max-width: 799px) {
+  .yt .clip {
+    flex-basis: 80%;
+  }
+  .yt .author small {
+    font-size: 11px;
+  }
+  .yt .heading .author {
+    gap: 7px;
+  }
+}
+@media (min-width: 800px) and (max-width: 1220px) {
+  .account-link span {
+    display: none;
+  }
+  .account-link {
+    padding: 0;
+  }
+  .search {
+    min-width: 90px;
+  }
+}
+@media (max-width: 495px) {
+  header:has(.account-link) .title {
+    display: none;
+  }
+}
