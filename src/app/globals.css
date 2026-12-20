@@ -968,3 +968,110 @@ body:has(dialog[open], .player) {
     display: none;
   }
 }
+
+.watching .cover {
+  position: relative;
+  width: 100%;
+  overflow: hidden;
+}
+.watching .cover::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(transparent 68%, #090719a8);
+}
+.watching .poster {
+  text-align: center;
+  flex-basis: calc((100% - 7 * 16px) / 7.5);
+}
+.watching .poster strong {
+  text-wrap: balance;
+  line-height: 1.3;
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  white-space: normal;
+}
+.resume-icon {
+  position: relative;
+  display: grid;
+  place-items: center;
+  width: 50px;
+  aspect-ratio: 1;
+  padding-left: 3px;
+  border-radius: 50%;
+  border: 2px solid #ffffffdc;
+  background: #0d0c1680;
+}
+.watching .poster:is(:hover, :focus-visible) .resume-icon {
+  background: var(--primary);
+}
+.watching progress {
+  position: absolute;
+  bottom: 7%;
+  width: 83%;
+  height: 6px;
+  border: 0;
+  border-radius: 8px;
+  appearance: none;
+  background: #fff5;
+  overflow: hidden;
+}
+.watching progress::-webkit-progress-bar {
+  background: transparent;
+}
+.watching progress::-webkit-progress-value {
+  background: #faf8ff;
+  border-radius: 8px;
+}
+.watching progress::-moz-progress-bar {
+  background: #faf8ff;
+  border-radius: 8px;
+}
+.rail.expanded {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(135px, 1fr));
+}
+.rail.expanded .poster {
+  min-width: 0;
+}
+.heading .see-all {
+  font-size: 14px;
+  color: var(--accent);
+  padding: 0 8px;
+}
+.streams > *,
+.torrents > * {
+  flex-shrink: 0;
+}
+.torrents .torrent {
+  padding: 14px;
+}
+.torrent > svg {
+  flex: none;
+  color: var(--accent);
+}
+.torrent strong {
+  color: #eee8ff;
+}
+.torrent small {
+  display: block;
+  white-space: pre-line;
+  margin-top: 5px;
+  line-height: 1.45;
+}
+.torrents details label {
+  display: block;
+  margin: 10px 0;
+}
+.torrents summary {
+  color: var(--accent);
+}
+@media (max-width: 660px) {
+  .watching .heading button:not(.see-all) {
+    display: none;
+  }
+  .heading .see-all {
+    white-space: nowrap;
+  }
+}

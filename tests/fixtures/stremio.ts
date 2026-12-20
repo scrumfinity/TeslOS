@@ -34,7 +34,46 @@ export async function stremioApi(
   if (path === "datastoreGet")
     return [
       { _id: "tt111", name: "Linked movie", type: "movie", removed: false },
-      { _id: "tt333", name: "Deleted movie", type: "movie", removed: true },
+      {
+        _id: "tt222",
+        name: "In progress series",
+        type: "series",
+        temp: true,
+        removed: true,
+        state: {
+          timeOffset: 4000,
+          duration: 16000,
+          video_id: "tt222:1:1",
+          lastWatched: "2026-01-02T01:00:00Z",
+        },
+      },
+      {
+        _id: "tt444",
+        name: "Temporary film",
+        type: "movie",
+        temp: true,
+        removed: true,
+        state: {
+          timeOffset: 1000,
+          duration: 16000,
+          lastWatched: "2026-01-01T01:00:00Z",
+        },
+      },
+      {
+        _id: "tt555",
+        name: "Finished film",
+        type: "movie",
+        temp: true,
+        removed: true,
+        state: { timeOffset: 16000, duration: 16000 },
+      },
+      {
+        _id: "tt333",
+        name: "Deleted movie",
+        type: "movie",
+        removed: true,
+        state: { timeOffset: 4000, duration: 16000 },
+      },
     ];
   throw Error("Unexpected Stremio request");
 }

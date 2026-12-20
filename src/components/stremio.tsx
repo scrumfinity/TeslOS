@@ -1,6 +1,8 @@
 import { useRef, useState } from "react";
+import { Torrents } from "./torrents";
 import { openMovies, releaseFor } from "@/lib/open-movies";
 import useSWR from "swr";
+import useSWRSubscription from "swr/subscription";
 import {
   Bookmark,
   ChevronLeft,
@@ -16,6 +18,7 @@ import {
   catalog,
   detail,
   streams,
+  type WatchItem,
   type Movie,
   type Addon,
   type Source,
@@ -25,7 +28,9 @@ import {
 } from "@/lib/media";
 
 type Actions = {
-  select: (movie: Movie) => void;
+  select: (movie: Movie, resume?: WatchItem) => void;
+  watching: WatchItem[];
+  playTitle: (source: CanvasSource, movie: Movie, videoId: string) => void;
   save: (movie: Movie) => void;
   saved: Movie[];
   play: (source: CanvasSource) => void;
@@ -82,7 +87,11 @@ function Hero({ actions }: { actions: Actions }) {
             className="primary"
             onClick={() =>
               film && tracks
-                ? actions.play({ title: data.name, yt: film.yt, ...tracks })
+                ? actions.playTitle(
+                    { title: data.name, yt: film.yt, ...tracks },
+                    data,
+                    data.id,
+                  )
                 : actions.select(data)
             }
           >
@@ -155,6 +164,91 @@ function Row({
             <small>{year(m)}</small>
           </button>
         ))}
+      </div>
+    </section>
+  );
+}
+function ContinueRow({ actions }: { actions: Actions }) {
+  const rail = useRef<HTMLDivElement>(null);
+  const [expanded, expand] = useState(false);
+  const { watching } = actions;
+  if (!watching.length) return null;
+  function resume(item: WatchItem) {
+    const { movie, videoId } = item;
+    const open = openMovies.find((m) => m.imdb === videoId);
+    const media = actions.media[videoId] || (open && actions.media[open.yt]);
+    if (media && (movie.type === "movie" || movie.id !== videoId))
+      actions.playTitle({ title: movie.name, ...media }, movie, videoId);
+    else actions.select(movie, item);
+  }
+  function scroll(dir: number) {
+    const el = rail.current!;
+    el.scrollBy({ left: dir * el.clientWidth * 0.88, behavior: "smooth" });
+  }
+  return (
+    <section className="row watching">
+      <div className="heading">
+        <h2>Pokračovat ve sledování</h2>
+        {!expanded && watching.length > 1 && (
+          <>
+            <button
+              aria-label="Předchozí rozkoukané"
+              onClick={() => scroll(-1)}
+            >
+              <ChevronLeft />
+            </button>
+            <button aria-label="Další rozkoukané" onClick={() => scroll(1)}>
+              <ChevronRight />
+            </button>
+          </>
+        )}
+        {watching.length > 1 && (
+          <button className="see-all" onClick={() => expand(!expanded)}>
+            {expanded ? "Sbalit" : "Zobrazit vše"}
+          </button>
+        )}
+      </div>
+      <div ref={rail} className={expanded ? "rail expanded" : "rail"}>
+        {watching.map((item) => {
+          const m = item.movie;
+          const [, season, episode] = item.videoId.split(":");
+          const percent = item.duration
+            ? Math.min(100, (item.position / item.duration) * 100)
+            : 0;
+          return (
+            <button
+              key={m.id}
+              className="poster"
+              aria-label={"Pokračovat · " + m.name}
+              onClick={() => resume(item)}
+            >
+              <span
+                className="cover"
+                style={
+                  m.poster
+                    ? {
+                        backgroundImage:
+                          "url(" + JSON.stringify(m.poster) + ")",
+                      }
+                    : {}
+                }
+              >
+                <span className="resume-icon">
+                  <Play fill="currentColor" size={21} />
+                </span>
+                {item.duration > 0 && (
+                  <progress aria-label="Zhlédnuto" max={100} value={percent} />
+                )}
+              </span>
+              <strong>{m.name}</strong>
+              {episode && (
+                <small>
+                  S{season} E{episode}
+                </small>
+              )}
+            </button>
+          );
+        })}
       </div>
     </section>
   );
@@ -239,7 +333,8 @@ export function Board({
   const extra = query ? "/search=" + encodeURIComponent(query) : "";
   return (
     <>
-      {!query && <Hero actions={actions} />}
+      {!query && <ContinueRow actions={actions} />}
+      {!query && !actions.watching.length && <Hero actions={actions} />}
       {remoteRow}
       {playable && playable.length > 0 && (
         <Row title="Volně k přehrání" items={playable} actions={actions} />
@@ -272,6 +367,8 @@ type Details = {
   actions: Actions;
   addons: Addon[];
   connect: () => void;
+  restoring: boolean;
+  resume?: WatchItem;
 };
 function StreamList({
   movie,
@@ -279,17 +376,69 @@ function StreamList({
   actions,
   addons,
   connect,
+  restoring,
 }: Details & { episode?: Episode }) {
   const id = episode?.id || movie.id;
-  const { data, isLoading } = useSWR(
-    addons.length ? ["streams", id, ...addons.map((a) => a.base)] : null,
-    () => Promise.allSettled(addons.map((a) => streams(a, movie.type, id))),
+  const [attempt, retry] = useState(0);
+  type Result = Awaited<ReturnType<typeof streams>> | null | undefined;
+  // An unresponsive add-on must never hold up a usable result from another one.
+  const { data = [] } = useSWRSubscription<
+    Result[],
+    Error,
+    readonly unknown[] | null
+  >(
+    addons.length
+      ? [
+          "streams",
+          movie.type,
+          id,
+          addons.map((a) => [a.name, a.base]),
+          attempt,
+        ]
+      : null,
+    (_, { next }) => {
+      const ctrl = new AbortController();
+      const result: Result[] = addons.map(() => undefined);
+      next(null, [...result]);
+      addons.forEach(async (addon, i) => {
+        try {
+          result[i] = await streams(addon, movie.type, id, ctrl.signal);
+        } catch {
+          result[i] = null;
+        }
+        if (!ctrl.signal.aborted) next(null, [...result]);
+      });
+      return () => ctrl.abort();
+    },
   );
+  const isLoading = addons.some((_, i) => data[i] === undefined);
   const open = openMovies.find((m) => m.imdb === id);
   const trailer = movie.trailerStreams[0]?.ytId || movie.trailers[0]?.source;
-  const streamsFromAddons = (data ?? []).flatMap((r) =>
-    r.status === "fulfilled" ? r.value : [],
-  );
+  const streamsFromAddons = data.flatMap((r) => r?.direct ?? []);
+  const torrents = data.flatMap((r) => r?.torrents ?? []);
+  const issues = data.flatMap((r, i) => {
+    const name = addons[i].name;
+    if (r === undefined) return [];
+    if (!r) return [name + " neodpověděl nebo blokuje přístup."];
+    if (r.total === 0) return [name + " nevrátil žádné zdroje."];
+    if (!r.direct.length && !r.torrents.length)
+      return [name + " vrátil pouze nepodporované zdroje."];
+    return [];
+  });
+  const resume = actions.watching.find((item) => item.videoId === id);
+  const play = (s: CanvasSource) =>
+    actions.playTitle(
+      {
+        ...s,
+        title:
+          movie.name +
+          (episode
+            ? " · " + (episode.name || episode.title || episode.episode)
+            : ""),
+      },
+      movie,
+      id,
+    );
   const sources: CanvasSource[] = [];
   const external: Source[] = [];
   const resolve = (source: Source) => {
@@ -329,31 +478,33 @@ function StreamList({
             (episode.name || episode.title || "")
           : "Zdroje"}
       </h2>
-      {!sources.length && (
-        <p>
-          {isLoading
-            ? "Hledám zdroje…"
-            : "Pro tento titul nemáte přímý stream."}
-        </p>
+      {resume && (
+        <small>
+          Pokračovat od {Math.floor(resume.position / 60)}:
+          {String(Math.floor(resume.position % 60)).padStart(2, "0")}
+        </small>
       )}
-      {data?.some((r) => r.status === "rejected") && (
-        <small>Některé doplňky neodpověděly nebo blokují přístup.</small>
+      {(isLoading || restoring) && <small role="status">Hledám zdroje…</small>}
+      {!addons.length && !restoring && !sources.length && (
+        <p>Pro tento titul zatím nemáte připojený doplněk se streamy.</p>
+      )}
+      {issues.length > 0 && (
+        <details open={!torrents.length && !sources.length}>
+          <summary>Stav doplňků · {issues.length}</summary>
+          {issues.map((message, i) => (
+            <p key={i}>{message}</p>
+          ))}
+          <button
+            className="soft"
+            disabled={isLoading}
+            onClick={() => retry((value) => value + 1)}
+          >
+            Hledat znovu
+          </button>
+        </details>
       )}
       {sources.map((s, i) => (
-        <button
-          className="soft"
-          key={i}
-          onClick={() =>
-            actions.play({
-              ...s,
-              title:
-                movie.name +
-                (episode
-                  ? " · " + (episode.name || episode.title || episode.episode)
-                  : ""),
-            })
-          }
-        >
+        <button className="soft" key={i} onClick={() => play(s)}>
           <Play />
           {s.title}
         </button>
@@ -379,7 +530,13 @@ function StreamList({
           </a>
         </small>
       )}
-      {!sources.length && (
+      {torrents.length > 0 && (
+        <Torrents
+          items={torrents}
+          play={(video) => play({ title: movie.name, video })}
+        />
+      )}
+      {!sources.length && !torrents.length && !restoring && !isLoading && (
         <button className="primary" onClick={connect}>
           <Plus />
           Přidat doplněk
@@ -420,9 +577,13 @@ export function Detail(props: Details & { back: () => void }) {
   const { data, error } = useSWR(["detail", movie.id], () =>
     detail(movie.type, movie.id),
   );
-  const [season, setSeason] = useState<number>(),
-    [episode, setEpisode] = useState<Episode>();
   const m = data || movie;
+  const resumed = m.videos.find((e) => e.id === props.resume?.videoId);
+  const [chosenSeason, setSeason] = useState<number>(),
+    [chosenEpisode, setEpisode] = useState<Episode>();
+  const season = chosenSeason ?? resumed?.season;
+  const episode =
+    chosenEpisode ?? (chosenSeason === undefined ? resumed : undefined);
   const seasons = Array.from(new Set(m.videos.map((v) => v.season))).sort(
     (a, b) => (a || 999) - (b || 999),
   );
@@ -497,7 +658,12 @@ export function Detail(props: Details & { back: () => void }) {
         {m.type === "series" && !episode ? (
           <p>Vyberte epizodu pro zobrazení zdrojů.</p>
         ) : (
-          <StreamList {...props} movie={m} episode={episode} />
+          <StreamList
+            key={episode?.id || m.id}
+            {...props}
+            movie={m}
+            episode={episode}
+          />
         )}
       </div>
     </section>

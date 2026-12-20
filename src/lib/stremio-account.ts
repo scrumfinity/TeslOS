@@ -1,5 +1,5 @@
 import { z } from "zod";
-import { type Addon, type Movie } from "./media";
+import { type Addon, type Movie, type WatchItem } from "./media";
 
 const device = "https://link.stremio.com";
 const codeSchema = z.string().regex(/^[A-Za-z0-9_-]{4,64}$/);
@@ -52,6 +52,7 @@ export type StremioAccount = {
   device: boolean;
   addons: (Addon & { kind: string })[];
   library: Movie[];
+  watching: WatchItem[];
   missing: string[];
 };
 export type StremioTask = "sync" | "connect" | "disconnect" | "save";
@@ -73,8 +74,10 @@ export async function stremioSession(
   const current: StremioAccount | null = await response.json();
   if (current && previous && previous.id === current.id && task !== "connect") {
     if (current.missing.includes("doplňky")) current.addons = previous.addons;
-    if (current.missing.includes("knihovnu"))
+    if (current.missing.includes("knihovnu")) {
       current.library = previous.library;
+      current.watching = previous.watching;
+    }
   }
   return current;
 }

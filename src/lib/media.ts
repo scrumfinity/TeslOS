@@ -56,13 +56,33 @@ export type Source = {
   audio?: string;
   yt?: string;
 };
-export type CanvasSource = Source & { video: string };
+export type WatchItem = {
+  movie: Movie;
+  videoId: string;
+  position: number;
+  duration: number;
+  updated: number;
+};
+export type CanvasSource = Source & {
+  video: string;
+  resumeAt?: number;
+  onProgress?: (position: number, duration: number, ended: boolean) => void;
+};
+export type Torrent = {
+  quality: string;
+  label: string;
+  hash: string;
+  index: number;
+  trackers: string[];
+  include: string[];
+};
 export type Episode = z.infer<typeof episode>;
-async function json(url: string) {
+async function json(url: string, signal?: AbortSignal) {
+  const timeout = AbortSignal.timeout(14000);
   const result = await fetch(url, {
     credentials: "omit",
     referrerPolicy: "no-referrer",
-    signal: AbortSignal.timeout(14000),
+    signal: signal ? AbortSignal.any([signal, timeout]) : timeout,
   });
   if (!result.ok) throw Error("Zdroj není dostupný.");
   return result.json();
@@ -116,35 +136,59 @@ export async function detail(type: Movie["type"], key: string) {
   );
   return movie.parse(data.meta);
 }
+const streamEntry = z.object({
+  url: https.optional().catch(undefined),
+  ytId: youtubeID.optional().catch(undefined),
+  title: z.string().nullish(),
+  name: z.string().nullish(),
+  description: z.string().nullish(),
+});
+const torrent = z.object({
+  infoHash: z.string().regex(/^[a-f0-9]{40}$/i),
+  fileIdx: z.number().int().min(-1).max(65535).nullish(),
+  sources: z.array(z.string()).nullish().catch(undefined),
+  announce: z.array(z.string()).nullish().catch(undefined),
+  fileMustInclude: z.array(z.string()).nullish().catch(undefined),
+});
 export async function streams(
   addon: Addon,
   type: Movie["type"],
   key: string,
-): Promise<Source[]> {
+  signal: AbortSignal,
+) {
   const data = await json(
     addon.base + "/stream/" + type + "/" + id.parse(key) + ".json",
+    signal,
   );
-  const entry = z.object({
-    url: https.optional().catch(undefined),
-    ytId: youtubeID.optional().catch(undefined),
-    title: z.string().nullish(),
-    name: z.string().nullish(),
-    description: z.string().nullish(),
-  });
   const list = z.array(z.unknown()).parse(data.streams);
-  return list.flatMap((item): Source[] => {
-    const s = entry.safeParse(item).data;
-    if (!s) return [];
-    const title = [addon.name, s.name, s.title || s.description]
-      .filter(Boolean)
-      .join(" · ");
+  const direct: Source[] = [];
+  const torrents: Torrent[] = [];
+  for (const item of list) {
+    const s = streamEntry.safeParse(item).data;
+    if (!s) continue;
+    const label = s.title || s.description || "";
+    const title = [addon.name, s.name, label].filter(Boolean).join(" · ");
     if (s.url) {
       const yt = youtubeLink(s.url);
-      return yt ? [{ title, yt }] : [{ title, video: s.url }];
+      direct.push(yt ? { title, yt } : { title, video: s.url });
+    } else if (s.ytId) direct.push({ title, yt: s.ytId });
+    else {
+      const t = torrent.safeParse(item).data;
+      if (!t) continue;
+      const quality = s.name?.trim() || addon.name;
+      torrents.push({
+        quality: quality.startsWith(addon.name)
+          ? quality
+          : addon.name + " · " + quality,
+        label,
+        hash: t.infoHash.toLowerCase(),
+        index: t.fileIdx ?? -1,
+        trackers: t.announce ?? t.sources ?? [],
+        include: t.fileMustInclude ?? [],
+      });
     }
-    if (s.ytId) return [{ title, yt: s.ytId }];
-    return [];
-  });
+  }
+  return { direct, torrents, total: list.length };
 }
 export function youtubeLink(input: string) {
   const value = input.trim();

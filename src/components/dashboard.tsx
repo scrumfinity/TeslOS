@@ -18,6 +18,12 @@ import {
   Link2,
   Check,
 } from "lucide-react";
+import {
+  continueWatching,
+  historyFor,
+  readHistory,
+  remember,
+} from "@/lib/watch-progress";
 import { authClient } from "@/lib/client";
 import {
   addonSchema,
@@ -27,6 +33,7 @@ import {
   type PublicMedia,
   type CanvasSource,
   type Movie,
+  type WatchItem,
 } from "@/lib/media";
 import { Addons, OwnVideo } from "./sources";
 import { StremioLink } from "./stremio-link";
@@ -147,6 +154,7 @@ export function Dashboard({
   const [screen, setScreen] = useState<Screen>("Stremio");
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
+  const [resume, setResume] = useState<WatchItem>();
   const [player, setPlayer] = useState<
     CanvasSource | (Source & { yt: string })
   >();
@@ -175,6 +183,7 @@ export function Dashboard({
     data: addons = [],
     mutate: refresh,
     error: addonError,
+    isLoading: loadingAddons,
   } = useSWR(
     isPending ? null : ["addons", user?.id || "guest"],
     async () => {
@@ -223,9 +232,34 @@ export function Dashboard({
     setInput("");
     window.scrollTo(0, 0);
   }
+  const historyKey = historyFor(owner, account?.id);
+  const { data: localHistory = [], mutate: refreshHistory } = useSWR(
+    isPending || restoring ? null : historyKey,
+    readHistory,
+  );
+  const watching = continueWatching(localHistory, account?.watching);
   const actions = {
     saved,
-    select: (m: Movie) => {
+    watching,
+    playTitle: (source: CanvasSource, movie: Movie, videoId: string) => {
+      const resumeAt = watching.find(
+        (item) => item.videoId === videoId,
+      )?.position;
+      playCanvas({
+        ...source,
+        resumeAt,
+        onProgress(position, duration, ended) {
+          try {
+            remember(historyKey, movie, videoId, position, duration, ended);
+            void refreshHistory();
+          } catch {
+            setWarning("Pozici přehrávání se nepodařilo uložit do zařízení.");
+          }
+        },
+      });
+    },
+    select: (m: Movie, item?: WatchItem) => {
+      setResume(item);
       select(m);
       window.scrollTo(0, 0);
     },
@@ -443,6 +477,8 @@ export function Dashboard({
             movie={selected}
             actions={actions}
             addons={sources}
+            restoring={isPending || restoring || loadingAddons}
+            resume={resume}
             back={() => select(undefined)}
             connect={() => setPanel("addons")}
           />

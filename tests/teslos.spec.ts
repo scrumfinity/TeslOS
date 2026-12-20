@@ -229,7 +229,7 @@ test("local file draws frames and plays through a separate audio element", async
   await button(page, "Přehrát").click();
   await verifyPlayback(page);
 });
-test("manifest, episode, direct stream and torrent filtering", async ({
+test("manifest, episode, direct stream and malformed torrent filtering", async ({
   page,
 }) => {
   await catalog(page);
@@ -273,6 +273,19 @@ test("manifest, episode, direct stream and torrent filtering", async ({
   await button(page, "Example · Publisher").click();
   await verifyPlayback(page);
   await button(page, "Example · WebM").click();
+  // Switching sources for the same episode now resumes near the end of the
+  // 16-second clip. Assert that first, then rewind for the ten-second seek test.
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0),
+    )
+    .toBeGreaterThan(10);
+  await page.getByLabel("Pozice").press("Home");
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("audio")?.currentTime ?? 99),
+    )
+    .toBeLessThan(2);
   await verifyPlayback(page);
 });
 test("open movie cards and recognized YouTube links render an independent canvas stream", async ({
@@ -530,6 +543,172 @@ test("Stremio follows a signed-in account across devices and stays isolated", as
   await expect(button(page, "Připojit Stremio")).toBeEnabled();
   expect(await (await session(page, owner, "sync")).json()).toBeNull();
   await other.close();
+});
+
+test("a slow add-on cannot block results and an unavailable service never starts media", async ({
+  page,
+}) => {
+  await page.addInitScript(() =>
+    localStorage.setItem(
+      "addons",
+      JSON.stringify([
+        { name: "Slow", base: "https://slow.example" },
+        { name: "Fast", base: "https://fast.example" },
+      ]),
+    ),
+  );
+  let release!: () => void;
+  const pending = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  await page.route("https://slow.example/**", async (route) => {
+    await pending;
+    await route.fulfill({ json: { streams: [] } });
+  });
+  await page.route("https://fast.example/**", (route) =>
+    route.fulfill({
+      json: { streams: [{ infoHash: "a".repeat(40), name: "HD" }] },
+    }),
+  );
+  await page.route("http://127.0.0.1:11470/**", (route) => route.abort());
+  await catalog(page);
+  await button(page, "Test show").first().click();
+  await button(page, "1. Pilot").click();
+  try {
+    await expect(page.locator(".torrent")).toBeVisible();
+    await expect(page.getByText("Hledám zdroje…")).toBeVisible();
+  } finally {
+    release();
+  }
+  await expect(page.getByText("Hledám zdroje…")).toHaveCount(0);
+  await page.locator(".torrent").click();
+  await expect(page.locator(".torrents").getByRole("alert")).toContainText(
+    "Stremio Service není dostupná",
+  );
+  await expect(page.locator("video, audio, iframe")).toHaveCount(0);
+});
+test("temporary Stremio history opens the correct episode, preserves file 0 and resumes on canvas", async ({
+  page,
+}) => {
+  const connected = await page.request.post("/api/auth/stremio/session", {
+    headers,
+    data: { task: "connect", authKey: "test-key-only-in-memory", owner: null },
+  });
+  expect(connected.ok()).toBeTruthy();
+  const hash = "AB".repeat(20);
+  const trackers = [
+    "tracker:https://tracker.example/path?a=1&b=2",
+    "dht:" + hash,
+  ];
+  await page.route("https://addon.example/**", (route) => {
+    expect(route.request().url()).toBe(
+      "https://addon.example/stream/series/tt222:1:1.json",
+    );
+    return route.fulfill({
+      json: {
+        streams: [
+          {
+            infoHash: hash,
+            fileIdx: 0,
+            sources: trackers,
+            name: "Example HD",
+            title: "Test video",
+          },
+          { infoHash: hash, fileIdx: "bogus", name: "Invalid" },
+          ...Array.from({ length: 15 }, (_, i) => ({
+            infoHash: (i + 1).toString(16).repeat(40),
+            name: "Example SD",
+            title: "Clip " + i,
+          })),
+        ],
+      },
+    });
+  });
+  let serviceCalls = 0;
+  const paths: string[] = [];
+  await page.route("http://127.0.0.1:11470/**", (route) => {
+    const url = new URL(route.request().url());
+    serviceCalls++;
+    if (url.pathname === "/settings")
+      return route.fulfill({ json: { values: {} } });
+    paths.push(url.pathname);
+    if (url.pathname.endsWith("/0"))
+      expect(url.searchParams.getAll("tr")).toEqual(trackers);
+    return serveMovie(route);
+  });
+  await catalog(page);
+  const row = page.locator(".watching");
+  await expect(row.locator(".poster")).toHaveCount(2);
+  await expect(row.locator(".poster").first()).toHaveText(/In progress series/);
+  await expect(row.locator("progress").first()).toHaveAttribute("value", "25");
+  await button(page, "Zobrazit vše").click();
+  await expect(row.locator(".expanded")).toBeVisible();
+  await button(page, "Pokračovat · In progress series").click();
+  await expect(button(page, "1. Pilot")).toHaveAttribute(
+    "aria-pressed",
+    "true",
+  );
+  await expect(page.getByText("Torrenty · 16")).toBeVisible();
+  await expect(button(page, "Přidat doplněk")).toHaveCount(0);
+  await expect(page.locator(".torrent")).toHaveCount(12);
+  await page.getByLabel("Filtrovat torrenty").fill("HD");
+  await expect(page.locator(".torrent")).toHaveCount(1);
+  expect(serviceCalls).toBe(0);
+  await page.locator(".torrent").click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
+    )
+    .toBeGreaterThan(4);
+  expect(paths).toContain("/" + hash.toLowerCase() + "/0");
+  await verifyPlayback(page);
+  await page.getByLabel("Filtrovat torrenty").fill("Clip 0");
+  await page.locator(".torrent").click();
+  await expect.poll(() => paths).toContain("/" + "1".repeat(40) + "/-1");
+  await button(page, "Zavřít video").click();
+  expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
+    hash.toLowerCase(),
+  );
+  await button(page, "Knihovna").click();
+  await expect(page.getByText("In progress series")).toHaveCount(0);
+});
+
+test("a local title resumes after a reload and leaves the row on completion", async ({
+  page,
+}) => {
+  await catalog(page);
+  await page.route("**/api/media/tt111/video", serveMovie);
+  await page.route("**/api/media/tt111/audio", serveMovie);
+  await button(page, "Test film").first().click();
+  await button(page, "Přehrát ze serveru").click();
+  await verifyPlayback(page);
+  await page.reload();
+  const card = button(page, "Pokračovat · Test film");
+  await expect(card).toBeVisible();
+  await card.click();
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("video")?.currentTime || 0),
+    )
+    .toBeGreaterThan(10);
+  await expect
+    .poll(() =>
+      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
+    )
+    .toBeGreaterThan(10);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(
+          () =>
+            document.querySelector("video")?.ended ||
+            document.querySelector("audio")?.ended,
+        ),
+      { timeout: 8500 },
+    )
+    .toBeTruthy();
+  await button(page, "Zavřít video").click();
+  await expect(card).toHaveCount(0);
 });
 
 test("Stremio artwork keeps color in the hero and on focused cards", async ({

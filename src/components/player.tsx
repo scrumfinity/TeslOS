@@ -134,7 +134,27 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
     let lastCorrection = 0;
     let lastProgress = Date.now(),
       lastTime = 0;
+    let resumeAt = source.resumeAt ?? 0;
+    let lastSave = 0,
+      completed = false;
+    function savePosition() {
+      if (
+        !source.onProgress ||
+        completed ||
+        resumeAt > 0 ||
+        !Number.isFinite(v.duration) ||
+        v.duration <= 0 ||
+        a.currentTime < 0.5 ||
+        v.error ||
+        a.error
+      )
+        return;
+      completed = v.ended || a.ended || a.currentTime >= v.duration;
+      source.onProgress(a.currentTime, v.duration, completed);
+      lastSave = Date.now();
+    }
     function pause() {
+      savePosition();
       wanted = false;
       attempt++;
       a.pause();
@@ -179,6 +199,12 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
           (m) => m.seekable.length && m.seekable.end(m.seekable.length - 1) > 0,
         );
       setSeekable(canSeek);
+      if (resumeAt > 0 && canSeek) {
+        const position = resumeAt;
+        resumeAt = 0;
+        if (position < v.duration && position < a.duration)
+          seek.current(position);
+      }
       if (!wanted) return;
       if (v.seeking || a.seeking) {
         if (v.seeking && !a.seeking) a.pause();
@@ -196,6 +222,7 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
         return;
       }
       setWaiting(false);
+      if (Date.now() - lastSave > 5000) savePosition();
       if (v.paused || a.paused) {
         play();
         return;
@@ -216,7 +243,10 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
     function play() {
       if (!wanted) lastProgress = Date.now();
       const id = ++attempt;
-      if (v.ended || a.ended) v.currentTime = a.currentTime = 0;
+      if (v.ended || a.ended) {
+        completed = false;
+        v.currentTime = a.currentTime = 0;
+      }
       wanted = true;
       setBlocked(false);
       setPlaying(true);
@@ -296,7 +326,10 @@ function CanvasPlayer({ source }: { source: CanvasSource }) {
         seek.current(a.currentTime + (e.key === "ArrowLeft" ? -10 : 10));
     }
     window.addEventListener("keydown", keys);
+    window.addEventListener("pagehide", savePosition);
     return () => {
+      window.removeEventListener("pagehide", savePosition);
+      savePosition();
       active = false;
       clearInterval(timer);
       window.removeEventListener("keydown", keys);
