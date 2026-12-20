@@ -1,0 +1,23 @@
+import { defineSchema, defineTable } from "convex/server";
+import { v } from "convex/values";
+export default defineSchema({
+  pairing: defineTable({
+    code: v.string(),
+    proof: v.string(),
+    expires: v.number(),
+    state: v.union(
+      v.literal("waiting"),
+      v.literal("approved"),
+      v.literal("denied"),
+    ),
+    owner: v.optional(v.string()),
+  })
+    .index("by_code", ["code"])
+    .index("by_proof", ["proof"])
+    .index("by_expiry", ["expires"]),
+  addons: defineTable({
+    owner: v.string(),
+    id: v.string(),
+    data: v.string(),
+  }).index("by_owner", ["owner", "id"]),
+});
