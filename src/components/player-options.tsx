@@ -14,6 +14,7 @@ import { subtitleList, type CanvasSource } from "@/lib/media";
 type Menu = "audio" | "subtitles" | "speed" | "more";
 export function PlayerOptions({
   source,
+  stats,
   tracks,
   selected,
   selectAudio,
@@ -29,6 +30,7 @@ export function PlayerOptions({
   visible,
 }: {
   source: CanvasSource;
+  stats: string;
   tracks: string[];
   selected: number;
   selectAudio: (index: number) => void;
@@ -306,6 +308,7 @@ export function PlayerOptions({
             {menu === "more" && (
               <>
                 <strong>Možnosti přehrávání</strong>
+                {stats && <small>{stats}</small>}
                 <button
                   onClick={() => {
                     changeFit();

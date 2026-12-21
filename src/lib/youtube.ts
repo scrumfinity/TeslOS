@@ -12,7 +12,6 @@ export type Clip = {
   channelId: string;
   thumbnail: string;
   published: string;
-  externalOnly?: boolean;
 };
 export type Feed = { channels: Channel[]; videos: Clip[]; next?: string };
 export const featured = [

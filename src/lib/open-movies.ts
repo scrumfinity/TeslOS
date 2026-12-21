@@ -15,7 +15,6 @@ function movie(
     channel: "Blender Foundation",
     license,
     blenderId,
-    credit: "https://commons.wikimedia.org/wiki/File:" + file,
     video:
       "https://upload.wikimedia.org/wikipedia/commons/transcoded/" +
       path +

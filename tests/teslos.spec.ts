@@ -1,5 +1,21 @@
+import { observeMedia } from "../scripts/observe-media.mjs";
 import { readFileSync } from "node:fs";
 import { test, expect, type Page, type Route } from "@playwright/test";
+declare global {
+  interface Window {
+    testVideo: HTMLVideoElement;
+    testSound: HTMLMediaElement;
+    videoSurfaces: number;
+    mediaEvents: Record<string, number>;
+  }
+}
+test.beforeEach(async ({ page }) => {
+  await page.addInitScript(observeMedia);
+});
+test.afterEach(async ({ page }) => {
+  if (!page.isClosed() && page.url().startsWith("http"))
+    expect(await page.evaluate(() => window.videoSurfaces)).toBe(0);
+});
 const button = (page: Page, name: string) =>
   page.getByRole("button", { name, exact: true });
 const headers = { origin: "http://localhost:3100" };
@@ -163,17 +179,16 @@ function serveMovie(route: Route) {
   });
 }
 async function verifyPlayback(page: Page) {
-  await expect(page.locator("iframe")).toHaveCount(0);
+  await expect(page.locator("iframe,video,audio,embed,object")).toHaveCount(0);
+  await expect(page.locator("canvas")).toBeVisible();
   await expect
-    .poll(
-      () =>
-        page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0),
-      { timeout: 8000 },
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 0), {
+      timeout: 8000,
+    })
     .toBeGreaterThan(0.4);
   const state = await page.evaluate(async () => {
-    const video = document.querySelector("video")!,
-      audio = document.querySelector("audio")!,
+    const video = window.testVideo!,
+      audio = window.testSound!,
       canvas = document.querySelector("canvas")!;
     const sample = () =>
       canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height)
@@ -195,7 +210,13 @@ async function verifyPlayback(page: Page) {
     await context.close();
     return {
       drift: Math.abs(audio.currentTime - video.currentTime),
-      sound: audible && !audio.muted && video.muted,
+      sound:
+        audible &&
+        !audio.muted &&
+        (audio === video || video.muted) &&
+        !video.isConnected &&
+        video.disablePictureInPicture &&
+        video.disableRemotePlayback,
       changed,
       pixels: pixels.some((v, i) => i % 4 !== 3 && v > 60),
     };
@@ -205,28 +226,42 @@ async function verifyPlayback(page: Page) {
   await button(page, "Pauza").click();
   await button(page, "Vpřed 10 sekund").click();
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")!.currentTime),
-    )
+    .poll(() => page.evaluate(() => window.testSound!.currentTime))
     .toBeGreaterThan(10);
   await button(page, "Přehrát").click();
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("video")!.currentTime),
-    )
+    .poll(() => page.evaluate(() => window.testVideo!.currentTime))
     .toBeGreaterThan(11);
   await button(page, "Ztlumit").click();
-  await expect(page.locator("audio")).toHaveJSProperty("muted", true);
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.muted))
+    .toBe(true);
   await button(page, "Zavřít video").click();
-  await expect(page.locator("audio")).toHaveCount(0);
+  await expect(page.locator("canvas,video,audio")).toHaveCount(0);
+  await expect
+    .poll(() =>
+      page.evaluate(() =>
+        [window.testVideo, window.testSound].every(
+          (m) => m.paused && !m.getAttribute("src"),
+        ),
+      ),
+    )
+    .toBe(true);
 }
-test("local file draws frames and plays through a separate audio element", async ({
+test("local file uses one detached decoder for canvas and sound", async ({
   page,
 }) => {
   await catalog(page);
   await button(page, "Vlastní video").click();
   await page.locator("input[name=file]").setInputFiles(fixture);
   await button(page, "Přehrát").click();
+  await expect
+    .poll(() =>
+      page.evaluate(
+        () => !!window.testVideo && window.testVideo === window.testSound,
+      ),
+    )
+    .toBe(true);
   await verifyPlayback(page);
 });
 test("manifest, episode, direct stream and malformed torrent filtering", async ({
@@ -267,8 +302,8 @@ test("manifest, episode, direct stream and malformed torrent filtering", async (
   await button(page, "1. Pilot").click();
   await expect(page.getByText("Unsupported")).toHaveCount(0);
   await expect(
-    page.getByRole("link", { name: /External video na YouTube/ }),
-  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
+    page.getByRole("button", { name: /External video · Vybrat zdroj/ }),
+  ).toBeVisible();
   await page.route("**/api/media/demo123film/video", serveMovie);
   await button(page, "Example · Publisher").click();
   await verifyPlayback(page);
@@ -276,15 +311,11 @@ test("manifest, episode, direct stream and malformed torrent filtering", async (
   // Switching sources for the same episode now resumes near the end of the
   // 16-second clip. Assert that first, then rewind for the ten-second seek test.
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")?.currentTime ?? 0),
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 0))
     .toBeGreaterThan(10);
   await page.getByLabel("Pozice").press("Home");
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")?.currentTime ?? 99),
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 99))
     .toBeLessThan(2);
   await verifyPlayback(page);
 });
@@ -295,39 +326,27 @@ test("open movie cards and recognized YouTube links render an independent canvas
   await page.route("**/api/media/*/video", serveMovie);
   await button(page, "YouTube").click();
   await page.getByRole("button", { name: /^Sintel/ }).click();
-  await expect(page.locator("video")).toHaveAttribute(
-    "src",
-    "/api/media/eRsGyueVLvQ/video",
-  );
+  await expect
+    .poll(() => page.evaluate(() => window.testVideo?.getAttribute("src")))
+    .toBe("/api/media/eRsGyueVLvQ/video");
   await verifyPlayback(page);
   await page.getByLabel("Vyhledávání").fill("https://youtu.be/YE7VzlLtp-4");
   await page.getByLabel("Vyhledávání").press("Enter");
-  await expect(page.locator("video")).toHaveAttribute(
-    "src",
-    "/api/media/YE7VzlLtp-4/video",
-  );
+  await expect
+    .poll(() => page.evaluate(() => window.testVideo?.getAttribute("src")))
+    .toBe("/api/media/YE7VzlLtp-4/video");
   await verifyPlayback(page);
 });
-test("YouTube links immediately start the official player and can switch to a local canvas source", async ({
+test("YouTube IDs without a source offer a local file and never open a second player", async ({
   page,
 }) => {
   await catalog(page);
   await button(page, "YouTube").click();
-  await page.route("https://www.youtube.com/embed/**", (r) =>
-    r.fulfill({ contentType: "text/html", body: "Player" }),
-  );
   await page.getByLabel("Vyhledávání").fill("https://youtu.be/abc123def45");
   await page.getByLabel("Vyhledávání").press("Enter");
-  await expect(
-    page.getByRole("link", { name: "Otevřít na YouTube" }),
-  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
-  await expect(page.getByRole("dialog")).toHaveCount(0);
-  await expect(page.locator("iframe")).toHaveAttribute(
-    "src",
-    "https://www.youtube.com/embed/abc123def45?autoplay=1&playsinline=1",
-  );
-  await expect(page.locator("canvas")).toHaveCount(0);
-  await button(page, "Vybrat zdroj pro canvas").click();
+  await expect(page.getByRole("dialog")).toBeVisible();
+  await expect(page.getByText(/Pro tento titul nemáme/)).toBeVisible();
+  await expect(page.locator("canvas,video,iframe,audio")).toHaveCount(0);
   await page.locator("input[name=file]").setInputFiles(fixture);
   await button(page, "Přehrát").click();
   await verifyPlayback(page);
@@ -386,10 +405,12 @@ test("separate uploaded sound file is decoded and stays synchronized", async ({
     .locator("input[name=audioFile]")
     .setInputFiles("tests/fixtures/tone.ogg");
   await button(page, "Přehrát").click();
-  await expect(page.locator("audio")).toHaveAttribute("src", /^blob:/);
-  expect(await page.locator("audio").getAttribute("src")).not.toBe(
-    await page.locator("video").getAttribute("src"),
-  );
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.src))
+    .toMatch(/^blob:/);
+  expect(
+    await page.evaluate(() => window.testVideo.src !== window.testSound.src),
+  ).toBe(true);
   await verifyPlayback(page);
 });
 
@@ -666,9 +687,7 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
   expect(serviceCalls).toBe(0);
   await page.locator(".torrent").click();
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime || 0))
     .toBeGreaterThan(4);
   expect(paths).toContain("/" + hash.toLowerCase() + "/0");
   await verifyPlayback(page);
@@ -697,23 +716,15 @@ test("a local title resumes after a reload and leaves the row on completion", as
   await expect(card).toBeVisible();
   await card.click();
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("video")?.currentTime || 0),
-    )
+    .poll(() => page.evaluate(() => window.testVideo?.currentTime || 0))
     .toBeGreaterThan(10);
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime || 0))
     .toBeGreaterThan(10);
   await expect
     .poll(
       () =>
-        page.evaluate(
-          () =>
-            document.querySelector("video")?.ended ||
-            document.querySelector("audio")?.ended,
-        ),
+        page.evaluate(() => window.testVideo?.ended || window.testSound?.ended),
       { timeout: 8500 },
     )
     .toBeTruthy();
@@ -790,7 +801,7 @@ test("YouTube search, filters, channel uploads and paging", async ({
   await expect(button(page, "Kanály")).toBeVisible();
 });
 
-test("a publisher's independent media starts directly on canvas, restricted embeds link out", async ({
+test("publisher media starts directly on canvas and missing sources offer file selection", async ({
   page,
 }) => {
   const clip = {
@@ -806,10 +817,7 @@ test("a publisher's independent media starts directly on canvas, restricted embe
     route.fulfill({
       json: {
         channels: [],
-        videos: [
-          clip,
-          { ...clip, yt: "other123vid", title: "External", externalOnly: true },
-        ],
+        videos: [clip, { ...clip, yt: "other123vid", title: "External" }],
       },
     }),
   );
@@ -819,17 +827,16 @@ test("a publisher's independent media starts directly on canvas, restricted embe
   await search.fill("test titles");
   await search.press("Enter");
   await expect(
-    page.getByRole("link", { name: /External · Otevřít na YouTube/ }),
-  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=other123vid");
+    page.getByRole("button", { name: /External · Vybrat zdroj/ }),
+  ).toBeVisible();
   await button(page, "Publisher edition · Canvas").click();
-  await expect(page.locator("video")).toHaveAttribute(
-    "src",
-    "/api/media/demo123film/video",
-  );
+  await expect
+    .poll(() => page.evaluate(() => window.testVideo?.getAttribute("src")))
+    .toBe("/api/media/demo123film/video");
   await verifyPlayback(page);
 });
 
-test("Stremio server tracks use canvas and an audio element, and trailers stay external", async ({
+test("Stremio server tracks use canvas and an audio element, and trailers require a canvas source", async ({
   page,
 }) => {
   await catalog(page);
@@ -838,18 +845,14 @@ test("Stremio server tracks use canvas and an audio element, and trailers stay e
     r.fulfill({ path: "tests/fixtures/tone.ogg", contentType: "audio/ogg" }),
   );
   await page.getByRole("button", { name: "Test film" }).first().click();
-  await expect(
-    page.getByRole("link", { name: "Trailer na YouTube" }),
-  ).toHaveAttribute("href", "https://www.youtube.com/watch?v=abc123def45");
+  await expect(button(page, "Trailer · Vybrat zdroj")).toBeVisible();
   await button(page, "Přehrát ze serveru").click();
-  await expect(page.locator("video")).toHaveAttribute(
-    "src",
-    "/api/media/tt111/video",
-  );
-  await expect(page.locator("audio")).toHaveAttribute(
-    "src",
-    "/api/media/tt111/audio",
-  );
+  await expect
+    .poll(() => page.evaluate(() => window.testVideo?.getAttribute("src")))
+    .toBe("/api/media/tt111/video");
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.getAttribute("src")))
+    .toBe("/api/media/tt111/audio");
   await verifyPlayback(page);
 });
 test("media relay rejects unknown sources, tracks and invalid byte ranges", async ({
@@ -878,28 +881,30 @@ test("overlay controls change audio, captions, playback speed and framing", asyn
   await page.locator("input[name=file]").setInputFiles(fixture);
   await button(page, "Přehrát").click();
   await expect
-    .poll(() =>
-      page.evaluate(() => document.querySelector("audio")?.currentTime || 0),
-    )
+    .poll(() => page.evaluate(() => window.testSound?.currentTime || 0))
     .toBeGreaterThan(0.4);
   const level = page.getByLabel("Hlasitost");
   await level.press("Home");
-  await expect(page.locator("audio")).toHaveJSProperty("muted", true);
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.muted))
+    .toBe(true);
   await level.press("ArrowRight");
-  await expect(page.locator("audio")).toHaveJSProperty("volume", 0.01);
-  await expect(page.locator("audio")).toHaveJSProperty("muted", false);
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.volume))
+    .toBe(0.01);
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.muted))
+    .toBe(false);
   await level.press("End");
   await button(page, "Pauza").click();
   await button(page, "Titulky").click();
-  await page
-    .getByLabel("Soubor titulků")
-    .setInputFiles({
-      name: "movie.srt",
-      mimeType: "application/x-subrip",
-      buffer: Buffer.from(
-        "1\r\n00:00:00,010 --> 00:00:15,000\r\n<i>Zkouška</i>\r\n",
-      ),
-    });
+  await page.getByLabel("Soubor titulků").setInputFiles({
+    name: "movie.srt",
+    mimeType: "application/x-subrip",
+    buffer: Buffer.from(
+      "1\r\n00:00:00,010 --> 00:00:15,000\r\n<i>Zkouška</i>\r\n",
+    ),
+  });
   await expect(page.locator(".sub-line")).toHaveText("Zkouška");
   await page.getByLabel("Velikost titulků").press("End");
   await expect(page.getByText("Velikost · 180 %")).toBeVisible();
@@ -909,8 +914,12 @@ test("overlay controls change audio, captions, playback speed and framing", asyn
   await expect(page.locator("canvas")).toBeVisible();
   await button(page, "Rychlost přehrávání").click();
   await button(page, "1.5×").click();
-  await expect(page.locator("audio")).toHaveJSProperty("playbackRate", 1.5);
-  await expect(page.locator("video")).toHaveJSProperty("playbackRate", 1.5);
+  await expect
+    .poll(() => page.evaluate(() => window.testSound?.playbackRate))
+    .toBe(1.5);
+  await expect
+    .poll(() => page.evaluate(() => window.testVideo?.playbackRate))
+    .toBe(1.5);
   await button(page, "Další možnosti").click();
   await button(page, "Vyplnit obrazovku").click();
   await expect(page.locator("canvas")).toHaveCSS("object-fit", "cover");
@@ -981,4 +990,37 @@ test("title logo loads progressively, subtitle add-ons load only on demand", asy
   await page.getByLabel("Jazyk titulků").selectOption("0");
   await expect(page.locator(".sub-line")).toHaveText("Ahoj!");
   expect(loads).toBe(1);
+});
+
+test("canvas fallback renders without frame callbacks and respects pause", async ({
+  page,
+}) => {
+  await page.addInitScript(() => {
+    Object.defineProperty(
+      HTMLVideoElement.prototype,
+      "requestVideoFrameCallback",
+      { value: undefined },
+    );
+  });
+  await catalog(page);
+  await button(page, "Vlastní video").click();
+  await page.locator("input[name=file]").setInputFiles(fixture);
+  await button(page, "Přehrát").click();
+  await page.waitForFunction(() => window.testVideo?.currentTime > 0.5);
+  const canvas = page.locator("canvas");
+  const pixels = () => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  const first = await pixels();
+  await expect.poll(pixels).not.toBe(first);
+  await button(page, "Pauza").click();
+  await page.waitForFunction(() => window.testVideo.paused);
+  const time = await page.evaluate(() => window.testVideo.currentTime);
+  await page.waitForTimeout(1300);
+  expect(await page.evaluate(() => window.testVideo.currentTime)).toBe(time);
+  expect(await page.evaluate(() => window.mediaEvents["VIDEO:play"])).toBe(1);
+  await button(page, "Přehrát").click();
+  await page.waitForFunction(
+    (t) => window.testVideo.currentTime > t + 0.3,
+    time,
+  );
+  await button(page, "Zavřít video").click();
 });

@@ -1,25 +1,23 @@
 // Optional live check. No mocked APIs, user account or browser profile.
+import { observeMedia } from "./observe-media.mjs";
 import assert from "node:assert/strict";
 import { chromium } from "@playwright/test";
 const browser = await chromium.launch({ channel: "chrome" });
 try {
   const page = await browser.newPage();
   const button = (name) => page.getByRole("button", { name, exact: true });
-  await page.goto("http://localhost:3000");
+  await page.addInitScript(observeMedia);
+  await page.goto(process.env.TESLOS_BASE_URL || "http://localhost:3000");
   await page
     .locator(".hero")
     .getByRole("button", { name: "Přehrát film" })
     .click();
-  await page.waitForFunction(
-    () => document.querySelector("audio")?.currentTime > 1,
-  );
+  await page.waitForFunction(() => window.testSound?.currentTime > 1);
   await button("Vpřed 10 sekund").click();
-  await page.waitForFunction(
-    () => document.querySelector("audio")?.currentTime > 12,
-  );
+  await page.waitForFunction(() => window.testSound?.currentTime > 12);
   const result = await page.evaluate(async () => {
-    const audio = document.querySelector("audio");
-    const video = document.querySelector("video");
+    const audio = window.testSound;
+    const video = window.testVideo;
     const canvas = document.querySelector("canvas");
     const ctx = canvas.getContext("2d");
     const context = new AudioContext();
@@ -50,7 +48,8 @@ try {
       changes,
       peak,
       drift,
-      mutedVideo: video.muted,
+      singleDecoder: video === audio && !video.isConnected,
+      surfaces: window.videoSurfaces,
       audioEnabled: !audio.muted,
       proxy: [video, audio].every((el) =>
         new URL(el.currentSrc).pathname.startsWith("/api/media/"),
@@ -60,7 +59,12 @@ try {
   });
   console.log(result);
   assert.equal(result.iframes, 0);
-  assert(result.mutedVideo && result.audioEnabled && result.proxy);
+  assert(
+    result.singleDecoder &&
+      !result.surfaces &&
+      result.audioEnabled &&
+      result.proxy,
+  );
   assert(result.changes > 5 && result.peak > 0.001 && result.drift < 0.25);
   await button("Zavřít video").click();
   assert.equal(await page.locator("video, audio, canvas").count(), 0);

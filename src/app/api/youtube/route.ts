@@ -40,10 +40,7 @@ const item = z.object({
 });
 const availability = z.object({
   id: videoId,
-  status: z.object({ embeddable: z.boolean(), privacyStatus: z.string() }),
-  contentDetails: z.object({
-    contentRating: z.object({ ytRating: z.string().optional() }).optional(),
-  }),
+  status: z.object({ privacyStatus: z.string() }),
 });
 const response = z.object({
   items: z.array(item).default([]),
@@ -161,32 +158,21 @@ function request(
 async function playable(items: Item[]) {
   const clips = videos(items);
   if (!clips.length) return clips;
-  // One additional batch for the whole page. If status lookup is unavailable,
-  // the visible YouTube player still handles playback and access restrictions.
+  // Keep private and deleted titles out of the catalog when status is available.
   try {
-    const data = z
-      .object({ items: z.array(availability) })
-      .parse(
-        await request("videos", {
-          part: "status,contentDetails",
-          id: clips.map((c) => c.yt).join(","),
-          fields:
-            "items(id,status(embeddable,privacyStatus),contentDetails/contentRating)",
-        }),
-      );
-    const info = new Map(data.items.map((i) => [i.id, i]));
-    return clips.flatMap((c) => {
-      const entry = info.get(c.yt);
-      if (!entry || entry.status.privacyStatus === "private") return [];
-      return [
-        {
-          ...c,
-          externalOnly:
-            !entry.status.embeddable ||
-            entry.contentDetails.contentRating?.ytRating === "ytAgeRestricted",
-        },
-      ];
-    });
+    const data = z.object({ items: z.array(availability) }).parse(
+      await request("videos", {
+        part: "status",
+        id: clips.map((c) => c.yt).join(","),
+        fields: "items(id,status(privacyStatus))",
+      }),
+    );
+    const available = new Set(
+      data.items
+        .filter((i) => i.status.privacyStatus !== "private")
+        .map((i) => i.id),
+    );
+    return clips.filter((c) => available.has(c.yt));
   } catch {
     return clips;
   }

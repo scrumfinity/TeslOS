@@ -12,7 +12,7 @@ import {
   Check,
   ArrowLeft,
   Clapperboard,
-  ExternalLink,
+  FileVideo,
 } from "lucide-react";
 import {
   catalog,
@@ -34,6 +34,7 @@ type Actions = {
   save: (movie: Movie) => void;
   saved: Movie[];
   play: (source: CanvasSource) => void;
+  chooseSource: (title: string) => void;
   media: PublicMedia;
 };
 const year = (movie: Movie) => movie.releaseInfo || movie.year;
@@ -518,15 +519,6 @@ function StreamList({
             rel="noreferrer"
           >
             CC {open.license.replace("/", " ").toUpperCase()}
-          </a>{" "}
-          ·{" "}
-          <a
-            style={{ display: "inline" }}
-            target="_blank"
-            rel="noreferrer"
-            href={"https://video.blender.org/videos/watch/" + open.blenderId}
-          >
-            Blender Video
           </a>
         </small>
       )}
@@ -558,16 +550,14 @@ function StreamList({
         </button>
       )}
       {external.map((s, i) => (
-        <a
+        <button
           key={i}
           className="soft"
-          href={"https://www.youtube.com/watch?v=" + s.yt}
-          target="_blank"
-          rel="noreferrer"
+          onClick={() => actions.chooseSource(s.title)}
         >
-          <ExternalLink size={18} />
-          {s.title} na YouTube
-        </a>
+          <FileVideo size={18} />
+          {s.title} · Vybrat zdroj
+        </button>
       ))}
     </div>
   );

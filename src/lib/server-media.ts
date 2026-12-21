@@ -37,7 +37,9 @@ export function mediaCatalog(): PublicMedia {
       id,
       {
         video: path(id, "video", video),
-        ...(audio ? { audio: path(id, "audio", audio) } : {}),
+        ...(audio && audio !== video
+          ? { audio: path(id, "audio", audio) }
+          : {}),
       },
     ]),
   );

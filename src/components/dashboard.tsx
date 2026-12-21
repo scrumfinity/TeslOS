@@ -155,9 +155,12 @@ export function Dashboard({
   const [collapsed, collapse] = useState(false);
   const [selected, select] = useState<Movie>();
   const [resume, setResume] = useState<WatchItem>();
-  const [player, setPlayer] = useState<
-    CanvasSource | (Source & { yt: string })
-  >();
+  const [player, setPlayer] = useState<CanvasSource>();
+  const [requestedTitle, setRequestedTitle] = useState("");
+  function chooseSource(title: string) {
+    setRequestedTitle(title);
+    setPanel("file");
+  }
   function playCanvas(source: CanvasSource) {
     setPanel(undefined);
     setPlayer(source);
@@ -167,7 +170,7 @@ export function Dashboard({
     const id = releaseFor(source.yt)?.yt ?? source.yt;
     const copy = media[id];
     if (copy) playCanvas({ ...source, ...copy });
-    else setPlayer({ title: source.title, yt: source.yt });
+    else chooseSource(source.title);
   }
   const [view, setView] = useState(0);
   const [query, search] = useState(""),
@@ -273,6 +276,7 @@ export function Dashboard({
       window.scrollTo(0, 0);
     },
     play: playCanvas,
+    chooseSource,
     media,
     save: (m: Movie) => {
       const list = saved.some((a) => a.id === m.id)
@@ -338,7 +342,7 @@ export function Dashboard({
           <button
             aria-label="Vlastní video"
             title="Vlastní video"
-            onClick={() => setPanel("file")}
+            onClick={() => chooseSource("")}
           >
             <FileVideo />
             <span>Vlastní video</span>
@@ -546,20 +550,11 @@ export function Dashboard({
               }}
             />
           ) : (
-            <OwnVideo play={actions.play} />
+            <OwnVideo requestedTitle={requestedTitle} play={actions.play} />
           )}
         </Modal>
       )}
-      {player && (
-        <Player
-          source={player}
-          close={closePlayer}
-          chooseFile={() => {
-            closePlayer();
-            setPanel("file");
-          }}
-        />
-      )}
+      {player && <Player source={player} close={closePlayer} />}
     </div>
   );
 }

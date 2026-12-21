@@ -5,7 +5,7 @@ import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  ExternalLink,
+  FileVideo,
   MonitorPlay,
   Play,
 } from "lucide-react";
@@ -82,17 +82,17 @@ function Cards({
   const media = useContext(MediaCatalog);
   return clips.map((v) => {
     const local = releaseFor(v.yt) || media[v.yt];
-    const outside = !local && v.externalOnly;
+
     const card = (
       <>
         <span className="cover" style={thumb(v.thumbnail)}>
           <span className="tag">
-            {outside ? (
-              <ExternalLink size={13} />
+            {!local ? (
+              <FileVideo size={13} />
             ) : (
               <Play size={13} fill="currentColor" />
             )}
-            {local ? "Canvas" : "YouTube"}
+            {local ? "Canvas" : "Vybrat zdroj"}
           </span>
         </span>
         <strong>{v.title}</strong>
@@ -100,25 +100,13 @@ function Cards({
     );
     return (
       <article className="clip" key={v.yt}>
-        {outside ? (
-          <a
-            className="poster"
-            aria-label={v.title + " · Otevřít na YouTube"}
-            target="_blank"
-            rel="noreferrer"
-            href={"https://www.youtube.com/watch?v=" + v.yt}
-          >
-            {card}
-          </a>
-        ) : (
-          <button
-            className="poster"
-            aria-label={v.title + (local ? " · Canvas" : " · YouTube")}
-            onClick={() => play(v)}
-          >
-            {card}
-          </button>
-        )}
+        <button
+          className="poster"
+          aria-label={v.title + (local ? " · Canvas" : " · Vybrat zdroj")}
+          onClick={() => play(v)}
+        >
+          {card}
+        </button>
         {choose ? (
           <button className="byline" onClick={() => choose(v.channelId)}>
             {v.channel}

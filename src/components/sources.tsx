@@ -185,7 +185,13 @@ export function Addons({
     </form>
   );
 }
-export function OwnVideo({ play }: { play: (s: CanvasSource) => void }) {
+export function OwnVideo({
+  play,
+  requestedTitle,
+}: {
+  requestedTitle: string;
+  play: (s: CanvasSource) => void;
+}) {
   const [error, setError] = useState("");
   return (
     <form
@@ -211,7 +217,7 @@ export function OwnVideo({ play }: { play: (s: CanvasSource) => void }) {
         )
           return setError("Vyberte soubor nebo přímou HTTPS adresu.");
         play({
-          title: file.name || "Vlastní video",
+          title: requestedTitle || file.name || "Vlastní video",
           video: video || URL.createObjectURL(file),
           audio: audioFile.size
             ? URL.createObjectURL(audioFile)
@@ -219,7 +225,13 @@ export function OwnVideo({ play }: { play: (s: CanvasSource) => void }) {
         });
       }}
     >
-      <h2>Vlastní video</h2>
+      <h2>{requestedTitle || "Vlastní video"}</h2>
+      {requestedTitle && (
+        <p>
+          Pro tento titul nemáme přímý zdroj. Vyberte vlastní soubor nebo odkaz
+          na video.
+        </p>
+      )}
       <p>Soubor zůstane v zařízení. Přímý odkaz musí povolit CORS.</p>
       <label>
         <FileVideo />
