@@ -666,7 +666,21 @@ body:has(dialog[open], .player) {
 }
 .cinema {
   --player-pad: clamp(16px, 2.3vw, 48px);
+  --player-fill: #b6a0ff;
+  --player-fill-soft: #b9aeff50;
+  --player-load: #d6c5ff;
+  --player-menu-bg: #171522f5;
   color: white;
+}
+.player.yt-theme {
+  --primary: #ff0033;
+  --hover: #ff3355;
+  --accent: #ff6b81;
+  --tint: #3a1119;
+  --player-fill: #ff2a44;
+  --player-fill-soft: #ff2a4460;
+  --player-load: #ff6075;
+  --player-menu-bg: #1b1114f5;
 }
 .cinema .bar,
 .transport {
@@ -761,6 +775,11 @@ body:has(dialog[open], .player) {
   background: center/cover no-repeat #0006;
   pointer-events: none;
 }
+.yt-resolving {
+  position: fixed;
+  z-index: 30;
+  background: #080715d9;
+}
 .loading-title strong {
   font-size: clamp(19px, 2vw, 36px);
   text-align: center;
@@ -797,7 +816,7 @@ body:has(dialog[open], .player) {
   display: block;
   height: 100%;
   transition: width 0.5s;
-  background: #d6c5ff;
+  background: var(--player-load, var(--accent));
 }
 .controls,
 .timeline,
@@ -847,7 +866,7 @@ body:has(dialog[open], .player) {
   margin: 0;
   cursor: pointer;
   appearance: none;
-  --fill: #b6a0ff;
+  --fill: var(--player-fill);
   background: linear-gradient(
       to right,
       var(--fill) var(--played),
@@ -862,7 +881,7 @@ body:has(dialog[open], .player) {
   width: 14px;
   height: 14px;
   background: white;
-  box-shadow: 0 0 0 3px #b9aeff50;
+  box-shadow: 0 0 0 3px var(--player-fill-soft);
 }
 .cinema .controls > input[type="range"] {
   width: clamp(76px, 10vw, 175px);
@@ -877,7 +896,7 @@ body:has(dialog[open], .player) {
   max-height: calc(100dvh - 148px);
   overflow: auto;
   padding: 16px;
-  background: #171522f5;
+  background: var(--player-menu-bg);
   border: 1px solid #fff2;
   box-shadow: 0 12px 38px #0008;
   border-radius: 18px;
@@ -1335,5 +1354,60 @@ body:has(dialog[open], .player) {
   }
   .heading .see-all {
     white-space: nowrap;
+  }
+}
+
+.source-loading {
+  display: grid;
+  gap: 10px;
+}
+.source-skeleton {
+  display: grid;
+  gap: 8px;
+}
+.source-skeleton span {
+  display: block;
+  height: 48px;
+  border-radius: 14px;
+  background: linear-gradient(
+    90deg,
+    #ffffff0d 25%,
+    #ffffff1d 50%,
+    #ffffff0d 75%
+  );
+  background-size: 200% 100%;
+  animation: shimmer 1.4s linear infinite;
+}
+.streams > .soft,
+.streams .torrent {
+  animation: fade-in 0.18s ease-out;
+}
+.lazy-sentinel {
+  width: 100%;
+  height: 1px;
+  pointer-events: none;
+}
+.lazy-status {
+  display: flex;
+  justify-content: center;
+  padding: 18px 0;
+  color: var(--muted);
+}
+@keyframes shimmer {
+  from {
+    background-position: 200% 0;
+  }
+  to {
+    background-position: -200% 0;
+  }
+}
+@keyframes fade-in {
+  from {
+    opacity: 0;
+    transform: translateY(3px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
   }
 }

@@ -1,0 +1,7 @@
+{
+  "transcodeConcurrency": 3,
+  "transcodeTrackConcurrency": 3,
+  "transcodeMaxWidth": 1280,
+  "transcodeMaxBitRate": 1500000,
+  "cacheSize": 2147483648
+}

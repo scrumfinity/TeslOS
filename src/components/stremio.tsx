@@ -1,5 +1,6 @@
 import { useRef, useState } from "react";
 import { Torrents } from "./torrents";
+import { useLazyLimit } from "@/lib/lazy";
 import { openMovies, releaseFor } from "@/lib/open-movies";
 import useSWR from "swr";
 import useSWRSubscription from "swr/subscription";
@@ -12,7 +13,6 @@ import {
   Check,
   ArrowLeft,
   Clapperboard,
-  FileVideo,
 } from "lucide-react";
 import {
   catalog,
@@ -34,6 +34,7 @@ type Actions = {
   save: (movie: Movie) => void;
   saved: Movie[];
   play: (source: CanvasSource) => void;
+  playYoutube: (source: Source, movie: Movie, videoId: string) => void;
   chooseSource: (title: string) => void;
   media: PublicMedia;
 };
@@ -467,8 +468,16 @@ function StreamList({
     ? actions.media[releaseFor(trailer)?.yt ?? trailer]
     : undefined;
   if (trailer && !preview) external.push({ title: "Trailer", yt: trailer });
+  const { limit: sourceLimit, sentinel: sourceSentinel } = useLazyLimit(
+    sources.length,
+    8,
+  );
+  const { limit: externalLimit, sentinel: externalSentinel } = useLazyLimit(
+    external.length,
+    8,
+  );
   return (
-    <div className="stack streams">
+    <div className="stack streams" aria-busy={isLoading || restoring}>
       <h2>
         {episode
           ? "S" +
@@ -485,7 +494,18 @@ function StreamList({
           {String(Math.floor(resume.position % 60)).padStart(2, "0")}
         </small>
       )}
-      {(isLoading || restoring) && <small role="status">Hledám zdroje…</small>}
+      {(isLoading || restoring) && (
+        <div className="source-loading">
+          <small role="status">Hledám zdroje…</small>
+          {!sources.length && !torrents.length && (
+            <div className="source-skeleton" aria-hidden="true">
+              <span />
+              <span />
+              <span />
+            </div>
+          )}
+        </div>
+      )}
       {!addons.length && !restoring && !sources.length && (
         <p>Pro tento titul zatím nemáte připojený doplněk se streamy.</p>
       )}
@@ -504,12 +524,19 @@ function StreamList({
           </button>
         </details>
       )}
-      {sources.map((s, i) => (
+      {sources.slice(0, sourceLimit).map((s, i) => (
         <button className="soft" key={i} onClick={() => play(s)}>
           <Play />
           {s.title}
         </button>
       ))}
+      {sourceLimit < sources.length && (
+        <div
+          ref={sourceSentinel}
+          className="lazy-sentinel"
+          aria-hidden="true"
+        />
+      )}
       {open && (
         <small>
           Blender Foundation ·{" "}
@@ -549,16 +576,27 @@ function StreamList({
           Přehrát trailer
         </button>
       )}
-      {external.map((s, i) => (
+      {external.slice(0, externalLimit).map((s, i) => (
         <button
           key={i}
           className="soft"
-          onClick={() => actions.chooseSource(s.title)}
+          onClick={() =>
+            s.yt
+              ? actions.playYoutube(s, movie, id)
+              : actions.chooseSource(s.title)
+          }
         >
-          <FileVideo size={18} />
-          {s.title} · Vybrat zdroj
+          <Play />
+          {s.title}
         </button>
       ))}
+      {externalLimit < external.length && (
+        <div
+          ref={externalSentinel}
+          className="lazy-sentinel"
+          aria-hidden="true"
+        />
+      )}
     </div>
   );
 }

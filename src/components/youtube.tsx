@@ -1,11 +1,16 @@
 import Image from "next/image";
-import { createContext, useContext, useRef, useState } from "react";
+import {
+  createContext,
+  useContext,
+  useEffect,
+  useRef,
+  useState,
+} from "react";
 import useSWR from "swr";
 import {
   ArrowLeft,
   ChevronLeft,
   ChevronRight,
-  FileVideo,
   MonitorPlay,
   Play,
 } from "lucide-react";
@@ -88,11 +93,11 @@ function Cards({
         <span className="cover" style={thumb(v.thumbnail)}>
           <span className="tag">
             {!local ? (
-              <FileVideo size={13} />
+              <MonitorPlay size={13} />
             ) : (
               <Play size={13} fill="currentColor" />
             )}
-            {local ? "Canvas" : "Vybrat zdroj"}
+            {local ? "Canvas" : "YouTube"}
           </span>
         </span>
         <strong>{v.title}</strong>
@@ -102,7 +107,7 @@ function Cards({
       <article className="clip" key={v.yt}>
         <button
           className="poster"
-          aria-label={v.title + (local ? " · Canvas" : " · Vybrat zdroj")}
+          aria-label={v.title + (local ? " · Canvas" : " · YouTube")}
           onClick={() => play(v)}
         >
           {card}
@@ -191,11 +196,71 @@ function Listing({
   choose: Choose;
 }) {
   const [kind, setKind] = useState("all");
-  const [pages, setPages] = useState<string[]>([]);
+  const [page, setPage] = useState<string | undefined>();
+  const [channels, setChannels] = useState<Channel[]>([]);
+  const [videos, setVideos] = useState<Clip[]>([]);
+  const [next, setNext] = useState<string | undefined>();
+  const [loadingMore, setLoadingMore] = useState(false);
+  const sentinel = useRef<HTMLDivElement | null>(null);
+  const processed = useRef("");
   const args = new URLSearchParams(channel ? { channel } : { q: query, kind });
-  if (pages.length) args.set("page", pages.at(-1)!);
-  const { data, error, mutate } = useSWR("/api/youtube?" + args, load, opts);
-  const next = data?.next;
+  if (page) args.set("page", page);
+  const key = "/api/youtube?" + args;
+  const { data, error, mutate, isLoading, isValidating } = useSWR(
+    key,
+    load,
+    opts,
+  );
+  useEffect(() => {
+    if (!data) return;
+    const marker = key + "|" + (data.next || "");
+    if (processed.current === marker) return;
+    processed.current = marker;
+    setChannels((old) => {
+      const seen = new Set(old.map((c) => c.id));
+      return [...old, ...data.channels.filter((c) => !seen.has(c.id))];
+    });
+    setVideos((old) => {
+      const seen = new Set(old.map((v) => v.yt));
+      return [...old, ...data.videos.filter((v) => !seen.has(v.yt))];
+    });
+    setNext(data.next);
+    setLoadingMore(false);
+  }, [data, key]);
+  useEffect(() => {
+    const node = sentinel.current;
+    if (
+      !node ||
+      !next ||
+      error ||
+      loadingMore ||
+      isLoading ||
+      isValidating
+    )
+      return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((entry) => entry.isIntersecting)) {
+          setLoadingMore(true);
+          setPage(next);
+        }
+      },
+      { rootMargin: "400px 0px" },
+    );
+    observer.observe(node);
+    return () => observer.disconnect();
+  }, [next, error, loadingMore, isLoading, isValidating]);
+  function changeKind(value: string) {
+    processed.current = "";
+    setKind(value);
+    setPage(undefined);
+    setChannels([]);
+    setVideos([]);
+    setNext(undefined);
+    setLoadingMore(false);
+  }
+  const empty =
+    !channels.length && !videos.length && !data && !error && isLoading;
   return (
     <>
       {!channel && (
@@ -208,78 +273,67 @@ function Listing({
             <button
               key={k}
               aria-pressed={kind === k}
-              onClick={() => {
-                setKind(k);
-                setPages([]);
-              }}
+              onClick={() => changeKind(k)}
             >
               {label}
             </button>
           ))}
         </div>
       )}
-      {error ? (
+      {error && !channels.length && !videos.length ? (
         <div className="stack">
           <p role="alert">{error.message}</p>
           <button className="soft" onClick={() => mutate()}>
             Zkusit znovu
           </button>
         </div>
-      ) : !data ? (
+      ) : empty ? (
         <div className="skeleton" />
       ) : (
         <>
-          {data.channels.length > 0 && (
+          {channels.length > 0 && (
             <div className="stack">
               {!channel && <h2>Kanály</h2>}
-              {data.channels.map((c) => (
+              {channels.map((c) => (
                 <Author key={c.id} channel={c} choose={choose} />
               ))}
             </div>
           )}
-          {data.videos.length > 0 && (
+          {videos.length > 0 && (
             <section>
               <h2>{channel ? "Nejnovější videa" : "Videa"}</h2>
               <div className="grid">
                 <Cards
-                  clips={data.videos}
+                  clips={videos}
                   play={play}
                   choose={channel ? undefined : choose}
                 />
               </div>
             </section>
           )}
-          {!data.channels.length && !data.videos.length && (
-            <p>Žádné výsledky.</p>
+          {!channels.length &&
+            !videos.length &&
+            data &&
+            !loadingMore &&
+            !next && <p>Žádné výsledky.</p>}
+          {error && (channels.length > 0 || videos.length > 0) && (
+            <div className="stack">
+              <p role="alert">{error.message}</p>
+              <button className="soft" onClick={() => mutate()}>
+                Zkusit znovu
+              </button>
+            </div>
+          )}
+          {next && !error && (
+            <div ref={sentinel} className="lazy-sentinel" aria-hidden="true" />
+          )}
+          {loadingMore && !error && (
+            <div className="lazy-status" role="status">
+              Načítám další…
+            </div>
           )}
         </>
       )}
-      <div className="actions">
-        {pages.length > 0 && (
-          <button
-            className="soft"
-            onClick={() => {
-              setPages((p) => p.slice(0, -1));
-              window.scrollTo(0, 0);
-            }}
-          >
-            <ChevronLeft />
-            Předchozí
-          </button>
-        )}
-        {next && (
-          <button
-            className="soft"
-            onClick={() => {
-              setPages((p) => [...p, next]);
-              window.scrollTo(0, 0);
-            }}
-          >
-            Další výsledky
-            <ChevronRight />
-          </button>
-        )}
-      </div>
     </>
   );
 }

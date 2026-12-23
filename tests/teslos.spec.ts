@@ -302,7 +302,7 @@ test("manifest, episode, direct stream and malformed torrent filtering", async (
   await button(page, "1. Pilot").click();
   await expect(page.getByText("Unsupported")).toHaveCount(0);
   await expect(
-    page.getByRole("button", { name: /External video · Vybrat zdroj/ }),
+    page.getByRole("button", { name: /External video/ }),
   ).toBeVisible();
   await page.route("**/api/media/demo123film/video", serveMovie);
   await button(page, "Example · Publisher").click();
@@ -337,19 +337,108 @@ test("open movie cards and recognized YouTube links render an independent canvas
     .toBe("/api/media/YE7VzlLtp-4/video");
   await verifyPlayback(page);
 });
-test("YouTube IDs without a source offer a local file and never open a second player", async ({
+test("unresolvable YouTube IDs show a localized error and stay on the browse screen", async ({
   page,
 }) => {
   await catalog(page);
   await button(page, "YouTube").click();
-  await page.getByLabel("Vyhledávání").fill("https://youtu.be/abc123def45");
+  await page.getByLabel("Vyhledávání").fill("https://youtu.be/fail1234567");
   await page.getByLabel("Vyhledávání").press("Enter");
-  await expect(page.getByRole("dialog")).toBeVisible();
-  await expect(page.getByText(/Pro tento titul nemáme/)).toBeVisible();
+  await expect(
+    page.getByText(/YouTube video se nepodařilo připravit/),
+  ).toBeVisible();
   await expect(page.locator("canvas,video,iframe,audio")).toHaveCount(0);
-  await page.locator("input[name=file]").setInputFiles(fixture);
-  await button(page, "Přehrát").click();
-  await verifyPlayback(page);
+  await expect(page.getByLabel("Vyhledávání")).toBeVisible();
+});
+
+test("YouTube cards resolve through Convex and draw WebCodecs frames without video elements", async ({
+  page,
+}) => {
+  const clip = {
+    yt: "rasterVid01",
+    title: "Raster clip",
+    channel: "Studio",
+    channelId: "UCLA_DiR1FfKNvjuUpBHmylQ",
+    thumbnail: "",
+    published: "2026-01-01",
+  };
+  await page.route("**/api/youtube?*", (route) =>
+    route.fulfill({ json: { channels: [], videos: [clip] } }),
+  );
+  await catalog(page);
+  await button(page, "YouTube").click();
+  await page.getByLabel("Vyhledávání").fill("raster test");
+  await page.getByLabel("Vyhledávání").press("Enter");
+  await page.getByRole("button", { name: /Raster clip/ }).click();
+  await expect(page.getByRole("status")).toContainText("Připravuji video");
+  await expect(page.locator("canvas")).toBeVisible();
+  const canvas = page.locator("canvas");
+  const bright = () =>
+    page.evaluate(() => {
+      const c = document.querySelector("canvas");
+      if (!c || !c.width || !c.height) return 0;
+      const data = c
+        .getContext("2d")!
+        .getImageData(0, 0, c.width, c.height).data;
+      let count = 0;
+      for (let i = 0; i < data.length; i += 4)
+        if (data[i] > 60 || data[i + 1] > 60 || data[i + 2] > 60) count++;
+      return count;
+    });
+  await expect.poll(bright, { timeout: 10000 }).toBeGreaterThan(100);
+  await expect(page.locator(".loading-title")).toHaveCount(0);
+  await expect(page.locator(".player")).toHaveClass(/yt-theme/);
+  const position = page.getByLabel("Pozice");
+  await expect(position).toBeEnabled();
+  await position.evaluate((el: HTMLInputElement) => {
+    const setter = Object.getOwnPropertyDescriptor(
+      HTMLInputElement.prototype,
+      "value",
+    )!.set!;
+    setter.call(el, "4");
+    el.dispatchEvent(new Event("input", { bubbles: true }));
+    el.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await expect
+    .poll(() => page.locator(".timeline span").first().innerText())
+    .toBe("00:04");
+  await expect.poll(bright, { timeout: 10000 }).toBeGreaterThan(100);
+  const first = await canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL());
+  await expect
+    .poll(() => canvas.evaluate((c: HTMLCanvasElement) => c.toDataURL()), {
+      timeout: 8000,
+    })
+    .not.toBe(first);
+  await expect(page.locator("iframe,video,audio,embed,object")).toHaveCount(0);
+  await expect
+    .poll(
+      () =>
+        page.evaluate(() => {
+          const key = Object.keys(localStorage).find((k) =>
+            k.startsWith("teslos.watching."),
+          );
+          if (!key) return 0;
+          const rows = JSON.parse(localStorage.getItem(key) || "[]");
+          return rows.find((r: { videoId: string }) => r.videoId === "rasterVid01")
+            ?.position || 0;
+        }),
+      { timeout: 8000 },
+    )
+    .toBeGreaterThan(0.4);
+  const stats = await (
+    await page.request.get("http://localhost:3552/stats")
+  ).json();
+  expect(stats.resolve.rasterVid01).toBe(1);
+  await button(page, "Zavřít video").click();
+  await expect(page.locator("canvas,iframe,video,audio")).toHaveCount(0);
+  await page.getByRole("button", { name: /Raster clip/ }).click();
+  await expect(page.locator("canvas")).toBeVisible();
+  await expect.poll(bright, { timeout: 10000 }).toBeGreaterThan(100);
+  const cached = await (
+    await page.request.get("http://localhost:3552/stats")
+  ).json();
+  expect(cached.resolve.rasterVid01).toBe(1);
+  await button(page, "Zavřít video").click();
 });
 test("existing credentials reject a wrong password and accept the registered one", async ({
   page,
@@ -591,7 +680,9 @@ test("a slow add-on cannot block results and an unavailable service never starts
       json: { streams: [{ infoHash: "a".repeat(40), name: "HD" }] },
     }),
   );
-  await page.route("http://127.0.0.1:11470/**", (route) => route.abort());
+  await page.route("https://media.teslos.app/stremio/**", (route) =>
+    route.abort(),
+  );
   await catalog(page);
   await button(page, "Test show").first().click();
   await button(page, "1. Pilot").click();
@@ -647,12 +738,12 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
   });
   let serviceCalls = 0;
   const paths: string[] = [];
-  await page.route("http://127.0.0.1:11470/**", (route) => {
+  await page.route("https://media.teslos.app/stremio/**", (route) => {
     const url = new URL(route.request().url());
     serviceCalls++;
-    if (url.pathname === "/settings")
+    if (url.pathname === "/stremio/settings")
       return route.fulfill({ json: { values: {} } });
-    if (url.pathname === "/hlsv2/probe")
+    if (url.pathname === "/stremio/hlsv2/probe")
       return route.fulfill({
         json: {
           format: { name: "webm" },
@@ -689,11 +780,13 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
   await expect
     .poll(() => page.evaluate(() => window.testSound?.currentTime || 0))
     .toBeGreaterThan(4);
-  expect(paths).toContain("/" + hash.toLowerCase() + "/0");
+  expect(paths).toContain("/stremio/" + hash.toLowerCase() + "/0");
   await verifyPlayback(page);
   await page.getByLabel("Filtrovat torrenty").fill("Clip 0");
   await page.locator(".torrent").click();
-  await expect.poll(() => paths).toContain("/" + "1".repeat(40) + "/-1");
+  await expect
+    .poll(() => paths)
+    .toContain("/stremio/" + "1".repeat(40) + "/-1");
   await button(page, "Zavřít video").click();
   expect(await page.evaluate(() => JSON.stringify(localStorage))).not.toContain(
     hash.toLowerCase(),
@@ -770,13 +863,18 @@ test("YouTube search, filters, channel uploads and paging", async ({
         videos:
           kind === "channel"
             ? []
-            : [more ? { ...video, title: "Second clip" } : video],
+            : [
+                more
+                  ? { ...video, yt: "second12345", title: "Second clip" }
+                  : video,
+              ],
         next: more ? undefined : "next",
       },
     });
   });
   await catalog(page);
   await button(page, "YouTube").click();
+  await expect(button(page, "Vložit odkaz")).toHaveCount(0);
   const search = page.getByLabel("Vyhledávání");
   await search.fill("documentary");
   await search.press("Enter");
@@ -793,9 +891,8 @@ test("YouTube search, filters, channel uploads and paging", async ({
   await expect(
     page.getByRole("heading", { name: "Nejnovější videa" }),
   ).toBeVisible();
-  await button(page, "Další výsledky").click();
-  await expect(page.getByText("Second clip")).toBeVisible();
-  await button(page, "Předchozí").click();
+  await page.evaluate(() => window.scrollTo(0, document.body.scrollHeight));
+  await expect(page.getByText("Second clip")).toBeVisible({ timeout: 8000 });
   await expect(page.getByText("First clip")).toBeVisible();
   await button(page, "Zpět na výsledky").click();
   await expect(button(page, "Kanály")).toBeVisible();
@@ -827,7 +924,7 @@ test("publisher media starts directly on canvas and missing sources offer file s
   await search.fill("test titles");
   await search.press("Enter");
   await expect(
-    page.getByRole("button", { name: /External · Vybrat zdroj/ }),
+    page.getByRole("button", { name: /External · YouTube/ }),
   ).toBeVisible();
   await button(page, "Publisher edition · Canvas").click();
   await expect
@@ -845,7 +942,7 @@ test("Stremio server tracks use canvas and an audio element, and trailers requir
     r.fulfill({ path: "tests/fixtures/tone.ogg", contentType: "audio/ogg" }),
   );
   await page.getByRole("button", { name: "Test film" }).first().click();
-  await expect(button(page, "Trailer · Vybrat zdroj")).toBeVisible();
+  await expect(button(page, "Trailer")).toBeVisible();
   await button(page, "Přehrát ze serveru").click();
   await expect
     .poll(() => page.evaluate(() => window.testVideo?.getAttribute("src")))

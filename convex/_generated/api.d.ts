@@ -12,6 +12,7 @@ import type * as http from "../http.js";
 import type * as storage from "../storage.js";
 import type * as stremio from "../stremio.js";
 import type * as stremioApi from "../stremioApi.js";
+import type * as ytSource from "../ytSource.js";
 
 import type {
   ApiFromModules,
@@ -24,6 +25,7 @@ declare const fullApi: ApiFromModules<{
   storage: typeof storage;
   stremio: typeof stremio;
   stremioApi: typeof stremioApi;
+  ytSource: typeof ytSource;
 }>;
 
 /**

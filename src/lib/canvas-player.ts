@@ -1,9 +1,10 @@
 import type { CanvasSource } from "./media";
 import { canvasOutput } from "./canvas-output";
 import { attachStream, type TrackEvents } from "./media-stream";
-import { NoAudioError, playbackUrl } from "./playback";
+import { NoAudioError, playbackRaster, playbackUrl } from "./playback";
+import { createRasterPlayer } from "./raster-player";
 
-type Events = Omit<TrackEvents, "fail"> & {
+export type Events = Omit<TrackEvents, "fail"> & {
   playing: (value: boolean) => void;
   waiting: (value: boolean) => void;
   blocked: (value: boolean) => void;
@@ -34,6 +35,9 @@ export function createPlayer(
   force: boolean,
   events: Events,
 ) {
+  const raster = playbackRaster(source);
+  if (raster)
+    return createRasterPlayer(canvas, source, raster, position, events);
   const controller = new AbortController();
   const { signal } = controller;
   // Native decoding (including platform hardware codecs) with no DOM video,

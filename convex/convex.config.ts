@@ -7,6 +7,8 @@ const app = defineApp({
     BETTER_AUTH_SECRET: v.string(),
     GOOGLE_CLIENT_ID: v.optional(v.string()),
     GOOGLE_CLIENT_SECRET: v.optional(v.string()),
+    TESLOS_MEDIA_URL: v.optional(v.string()),
+    TESLOS_MEDIA_SECRET: v.optional(v.string()),
   },
 });
 app.use(betterAuth);

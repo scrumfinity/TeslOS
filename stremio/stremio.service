@@ -1,0 +1,28 @@
+[Unit]
+Description=TeslOS hosted Stremio Service
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=stremio
+Group=stremio
+WorkingDirectory=/opt/stremio
+Environment=HOME=/var/lib/stremio
+Environment=APP_PATH=/var/lib/stremio/app
+Environment=NO_CORS=1
+Environment=NO_HTTPS_SERVER=1
+Environment=CASTING_DISABLED=1
+Environment=FFMPEG_BIN=/usr/bin/ffmpeg
+Environment=FFPROBE_BIN=/usr/bin/ffprobe
+ExecStart=/usr/bin/node /opt/stremio/server.js
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/stremio
+
+[Install]
+WantedBy=multi-user.target

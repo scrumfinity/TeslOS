@@ -1,5 +1,18 @@
-import type { CanvasSource } from "./media";
+import type { CanvasSource, RasterMedia } from "./media";
 import { z } from "zod";
+
+export const defaultStremioService =
+  process.env.NEXT_PUBLIC_STREMIO_SERVICE_URL ||
+  "https://media.teslos.app/stremio";
+
+// YouTube sources resolved through the media service use the WebCodecs
+// RasterPlayer instead of a detached <video> element.
+export function playbackRaster(source: CanvasSource): RasterMedia | null {
+  if (!source.raster) return null;
+  const { video, audio, duration, expires } = source.raster;
+  if (!video?.url || !audio?.url) return null;
+  return { video, audio, duration, expires };
+}
 
 const probe = z.object({
   streams: z.array(
@@ -20,7 +33,7 @@ export async function playbackUrl(
   force: boolean,
 ) {
   if (!source.service && !force) return source.video;
-  const service = source.service || "http://127.0.0.1:11470";
+  const service = source.service || defaultStremioService;
   const params = new URLSearchParams({ mediaURL: source.video });
   const endpoint = service + "/hlsv2/";
   if (!force) {

@@ -60,9 +60,14 @@ export function Player({
   const release = source.yt && releaseFor(source.yt);
   return (
     <section
-      className={"player cinema" + (idle && !pinned ? " idle" : "")}
+      className={
+        "player cinema" +
+        (source.theme === "youtube" ? " yt-theme" : "") +
+        (idle && !pinned ? " idle" : "")
+      }
       onPointerMove={wake}
       onPointerDown={wake}
+      onWheel={wake}
       onKeyDown={wake}
       onFocus={wake}
     >
@@ -128,6 +133,7 @@ function CanvasPlayer({
   const [stats, setStats] = useState("");
   const canConvert =
     !force &&
+    !source.raster &&
     !source.audio &&
     !!(source.service || source.video.startsWith("https://"));
 

@@ -56,6 +56,7 @@ export type Source = {
   video?: string;
   audio?: string;
   yt?: string;
+  thumbnail?: string;
   subtitles?: { url: string; lang: string }[];
 };
 export type WatchItem = {
@@ -65,8 +66,17 @@ export type WatchItem = {
   duration: number;
   updated: number;
 };
+export type RasterTrack = { url: string; size: number; itag: number };
+export type RasterMedia = {
+  video: RasterTrack;
+  audio: RasterTrack;
+  duration: number;
+  expires: number;
+};
 export type CanvasSource = Source & {
   video: string;
+  raster?: RasterMedia;
+  theme?: "youtube" | "stremio";
   logo?: string | null;
   artwork?: string | null;
   service?: string;

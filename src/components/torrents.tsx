@@ -1,8 +1,10 @@
 import { useEffect, useRef, useState } from "react";
 import { Play } from "lucide-react";
+import { useLazyLimit } from "@/lib/lazy";
+import { defaultStremioService } from "@/lib/playback";
 import type { Torrent } from "@/lib/media";
 
-const defaultService = "http://127.0.0.1:11470";
+const defaultService = defaultStremioService;
 function serviceUrl(input: string) {
   const url = new URL(input.trim() || defaultService);
   if (
@@ -37,7 +39,7 @@ export function Torrents({
   play: (url: string, service: string) => void;
 }) {
   const [filter, setFilter] = useState("");
-  const [limit, setLimit] = useState(12);
+  const [last, setLast] = useState<Torrent | null>(null);
   const [address, setAddress] = useState(() => {
     try {
       return localStorage.getItem("teslos.service") || "";
@@ -49,11 +51,18 @@ export function Torrents({
   const [error, setError] = useState("");
   const request = useRef<AbortController | null>(null);
   const message = useRef<HTMLParagraphElement>(null);
+  const matching = items.filter((item) =>
+    (item.quality + " " + item.label)
+      .toLowerCase()
+      .includes(filter.trim().toLowerCase()),
+  );
+  const { limit, sentinel } = useLazyLimit(matching.length, 12);
   useEffect(() => {
     if (error) message.current?.scrollIntoView({ block: "center" });
   }, [error]);
   useEffect(() => () => request.current?.abort(), []);
   async function start(item: Torrent) {
+    setLast(item);
     setError("");
     let base;
     try {
@@ -68,13 +77,15 @@ export function Torrents({
     request.current = controller;
     setBusy(true);
     try {
-      const response = await fetch(base + "/settings", {
-        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(5000)]),
+      const init: RequestInit & { targetAddressSpace?: "local" | "public" } = {
+        signal: AbortSignal.any([controller.signal, AbortSignal.timeout(8000)]),
         credentials: "omit",
         referrerPolicy: "no-referrer",
         redirect: "error",
         cache: "no-store",
-      });
+      };
+      if (base.startsWith("http://")) init.targetAddressSpace = "local";
+      const response = await fetch(base + "/settings", init);
       if (!response.ok || !(await response.json())?.values) throw Error();
       if (controller.signal.aborted) return;
       try {
@@ -84,19 +95,27 @@ export function Torrents({
       }
       play(streamUrl(base, item), base);
     } catch {
-      if (!controller.signal.aborted)
+      if (!controller.signal.aborted) {
+        let permission = "";
+        try {
+          const status = await navigator.permissions.query({
+            name: "local-network-access" as PermissionName,
+          });
+          permission = status.state;
+        } catch {}
+        const local = base.startsWith("http://");
         setError(
-          "Stremio Service není dostupná. Spusťte Stremio na tomto zařízení, povolte přístup k místní síti nebo nastavte vlastní server.",
+          permission === "denied" && local
+            ? "Prohlížeč blokuje TeslOS přístup k místní síti. Povolte přístup k místní síti v nastavení stránky a zkuste to znovu."
+            : local
+              ? "Stremio Service není dostupná. Spusťte Stremio na tomto zařízení, povolte přístup k místní síti (Local network access) nebo nechte výchozí server."
+              : "Stremio Service není dostupná. Zkontrolujte připojení k internetu a zkuste to znovu.",
         );
+      }
     } finally {
       setBusy(false);
     }
   }
-  const matching = items.filter((item) =>
-    (item.quality + " " + item.label)
-      .toLowerCase()
-      .includes(filter.trim().toLowerCase()),
-  );
   return (
     <section className="stack torrents">
       <div className="heading">
@@ -107,10 +126,10 @@ export function Torrents({
         mohou vidět vaši IP adresu. Přehrávejte jen obsah, ke kterému máte
         práva.
       </small>
-      <details>
+      <details open={!!error}>
         <summary>Stremio Service</summary>
         <label>
-          Adresa serveru na tomto zařízení
+          Adresa Stremio Service
           <input
             aria-label="Adresa Stremio Service"
             type="url"
@@ -121,7 +140,7 @@ export function Torrents({
           />
         </label>
         <small>
-          Výchozí adresa je {defaultService}. Na jiném zařízení použijte vlastní
+          Výchozí je sdílená služba na {defaultService}. Můžete zadat i vlastní
           důvěryhodný HTTPS server s podporou CORS.
         </small>
       </details>
@@ -130,17 +149,25 @@ export function Torrents({
           placeholder="Filtrovat kvalitu, jazyk, název…"
           aria-label="Filtrovat torrenty"
           value={filter}
-          onChange={(e) => {
-            setFilter(e.target.value);
-            setLimit(12);
-          }}
+          onChange={(e) => setFilter(e.target.value)}
         />
       )}
       {busy && <small role="status">Ověřuji Stremio Service…</small>}
       {error && (
-        <p ref={message} role="alert">
-          {error}
-        </p>
+        <div className="stack">
+          <p ref={message} role="alert">
+            {error}
+          </p>
+          {last && (
+            <button
+              className="soft"
+              disabled={busy}
+              onClick={() => void start(last)}
+            >
+              Zkusit znovu
+            </button>
+          )}
+        </div>
       )}
       {!matching.length && <small>Filtru neodpovídá žádný zdroj.</small>}
       {matching.slice(0, limit).map((item, i) => (
@@ -157,10 +184,8 @@ export function Torrents({
           </span>
         </button>
       ))}
-      {matching.length > limit && (
-        <button className="soft" onClick={() => setLimit(limit + 24)}>
-          Další zdroje · {matching.length - limit}
-        </button>
+      {limit < matching.length && (
+        <div ref={sentinel} className="lazy-sentinel" aria-hidden="true" />
       )}
     </section>
   );

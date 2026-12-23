@@ -9,7 +9,6 @@ import {
   LogIn,
   LogOut,
   PanelLeft,
-  Plus,
   Puzzle,
   Search,
   UserRound,
@@ -47,6 +46,7 @@ import { Board, Detail } from "./stremio";
 import { Fullscreen, Player } from "./player";
 
 import { releaseFor } from "@/lib/open-movies";
+import { resolveYoutube } from "@/lib/yt-source";
 import { YouTube, MediaCatalog } from "./youtube";
 function StremioLogo() {
   return <Image src="/stremio.png" alt="" width={24} height={24} unoptimized />;
@@ -157,6 +157,9 @@ export function Dashboard({
   const [resume, setResume] = useState<WatchItem>();
   const [player, setPlayer] = useState<CanvasSource>();
   const [requestedTitle, setRequestedTitle] = useState("");
+  const [ytResolving, setYtResolving] = useState("");
+  const [ytError, setYtError] = useState("");
+  const ytResolve = useRef<AbortController | null>(null);
   function chooseSource(title: string) {
     setRequestedTitle(title);
     setPanel("file");
@@ -165,13 +168,106 @@ export function Dashboard({
     setPanel(undefined);
     setPlayer(source);
   }
-  function playYouTube(source: Source) {
+  function movieProgress(movie: Movie, videoId: string) {
+    return (position: number, duration: number, ended: boolean) => {
+      try {
+        remember(historyKey, movie, videoId, position, duration, ended);
+        void refreshHistory();
+      } catch {
+        setWarning("Pozici přehrávání se nepodařilo uložit do zařízení.");
+      }
+    };
+  }
+  function youtubeProgress(yt: string, title: string, thumbnail?: string) {
+    return movieProgress(
+      {
+        id: "yt:" + yt,
+        type: "movie",
+        name: title || "YouTube",
+        poster: thumbnail || undefined,
+        videos: [],
+        trailers: [],
+        trailerStreams: [],
+      },
+      yt,
+    );
+  }
+  async function playYouTubeSource(
+    source: Source,
+    theme: "youtube" | "stremio",
+    context?: { movie: Movie; videoId: string },
+  ) {
     if (!source.yt) return;
     const id = releaseFor(source.yt)?.yt ?? source.yt;
     const copy = media[id];
-    if (copy) playCanvas({ ...source, ...copy });
-    else chooseSource(source.title);
+    setYtError("");
+    const progress = context
+      ? movieProgress(context.movie, context.videoId)
+      : youtubeProgress(source.yt, source.title, source.thumbnail);
+    const title = context
+      ? context.movie.name +
+        (source.title && source.title !== context.movie.name
+          ? " · " + source.title
+          : "")
+      : source.title || "YouTube";
+    const logo = context
+      ? context.movie.logo ||
+        "https://images.metahub.space/logo/medium/" + context.movie.id + "/img"
+      : null;
+    const artwork =
+      source.thumbnail ||
+      (context ? context.movie.background || context.movie.poster : null) ||
+      null;
+    const resumeAt = context
+      ? watching.find((item) => item.videoId === context.videoId)?.position
+      : undefined;
+    if (copy) {
+      playCanvas({
+        ...source,
+        ...copy,
+        title,
+        theme,
+        logo,
+        artwork,
+        resumeAt,
+        onProgress: progress,
+      });
+      return;
+    }
+    ytResolve.current?.abort();
+    const controller = new AbortController();
+    ytResolve.current = controller;
+    setYtResolving(title);
+    try {
+      const raster = await resolveYoutube(source.yt, controller.signal);
+      if (controller.signal.aborted) return;
+      setYtResolving("");
+      playCanvas({
+        title,
+        yt: source.yt,
+        video: raster.video.url,
+        raster,
+        theme,
+        logo,
+        artwork,
+        resumeAt,
+        onProgress: progress,
+      });
+    } catch {
+      if (controller.signal.aborted) return;
+      setYtResolving("");
+      setYtError("YouTube video se nepodařilo připravit. Zkuste to znovu.");
+    }
   }
+  function playYouTube(source: Source) {
+    void playYouTubeSource(source, "youtube");
+  }
+  useEffect(
+    () => () => {
+      ytResolve.current?.abort();
+    },
+    [],
+  );
   const [view, setView] = useState(0);
   const [query, search] = useState(""),
     [input, setInput] = useState("");
@@ -228,6 +324,9 @@ export function Dashboard({
     await refresh();
   }
   function go(page: Screen) {
+    ytResolve.current?.abort();
+    setYtResolving("");
+    setYtError("");
     setScreen(page);
     setView((v) => v + 1);
     select(undefined);
@@ -276,6 +375,9 @@ export function Dashboard({
       window.scrollTo(0, 0);
     },
     play: playCanvas,
+    playYoutube: (source: Source, movie: Movie, videoId: string) => {
+      void playYouTubeSource(source, "stremio", { movie, videoId });
+    },
     chooseSource,
     media,
     save: (m: Movie) => {
@@ -445,20 +547,6 @@ export function Dashboard({
               <span>Doplňky</span>
             </button>
           )}
-          {yt && (
-            <button
-              className="soft connect"
-              aria-label="Vložit odkaz"
-              onClick={() =>
-                document
-                  .querySelector<HTMLInputElement>(".search input")
-                  ?.focus()
-              }
-            >
-              <Plus size={18} />
-              <span>Odkaz</span>
-            </button>
-          )}
           <Fullscreen />
         </header>
         {(warning || authError || addonError) && (
@@ -467,6 +555,7 @@ export function Dashboard({
               "Účet nebo doplňky se nepodařilo načíst. Zkontrolujte připojení a obnovte stránku."}
           </p>
         )}
+        {ytError && <p role="alert">{ytError}</p>}
         {!yt && (syncError || account?.missing.length) ? (
           <button className="sync-warning" onClick={() => setPanel("stremio")}>
             {syncError
@@ -553,6 +642,18 @@ export function Dashboard({
             <OwnVideo requestedTitle={requestedTitle} play={actions.play} />
           )}
         </Modal>
+      )}
+      {ytResolving && (
+        <div
+          className="loading-title yt-resolving"
+          role="status"
+          aria-label="Připravuji video"
+        >
+          <strong>Připravuji video…</strong>
+          <div className="load-track">
+            <span style={{ width: "35%" }} />
+          </div>
+        </div>
       )}
       {player && <Player source={player} close={closePlayer} />}
     </div>

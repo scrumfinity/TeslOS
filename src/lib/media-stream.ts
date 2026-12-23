@@ -80,12 +80,21 @@ export async function attachStream(
     return;
   }
   const hls = new Hls({
+    debug:
+      typeof localStorage !== "undefined" &&
+      localStorage.getItem("teslos.hls-debug") === "1",
     enableWorker: true,
     useMediaCapabilities: true,
     capLevelOnFPSDrop: true,
     maxBufferLength: 24,
     maxMaxBufferLength: 45,
     backBufferLength: 10,
+    manifestLoadingTimeOut: 30000,
+    manifestLoadingMaxRetry: 4,
+    levelLoadingTimeOut: 30000,
+    levelLoadingMaxRetry: 4,
+    fragLoadingTimeOut: 60000,
+    fragLoadingMaxRetry: 6,
     renderTextTracksNatively: false,
     ...(!withAudio
       ? { audioStreamController: undefined, audioTrackController: undefined }

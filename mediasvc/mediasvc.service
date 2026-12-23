@@ -1,0 +1,21 @@
+[Unit]
+Description=TeslOS media service (YouTube resolve and segment relay)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=teslos
+WorkingDirectory=/opt/teslos/mediasvc
+EnvironmentFile=/etc/teslos/mediasvc.env
+ExecStart=/usr/bin/node /opt/teslos/mediasvc/server.mjs
+Restart=always
+RestartSec=3
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/teslos
+
+[Install]
+WantedBy=multi-user.target

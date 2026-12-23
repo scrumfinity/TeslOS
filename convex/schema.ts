@@ -24,4 +24,22 @@ export default defineSchema({
     id: v.string(),
     data: v.string(),
   }).index("by_owner", ["owner", "id"]),
+  ytSource: defineTable({
+    videoId: v.string(),
+    data: v.object({
+      video: v.object({
+        url: v.string(),
+        size: v.number(),
+        itag: v.number(),
+      }),
+      audio: v.object({
+        url: v.string(),
+        size: v.number(),
+        itag: v.number(),
+      }),
+      duration: v.number(),
+      expires: v.number(),
+    }),
+    expires: v.number(),
+  }).index("by_video", ["videoId"]),
 });
