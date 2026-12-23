@@ -14,6 +14,35 @@ export function playbackRaster(source: CanvasSource): RasterMedia | null {
   return { video, audio, duration, expires };
 }
 
+// Stremio Service (including hosted Torrentio streams) is played through the
+// same WebCodecs canvas engine using the HLS v2 fMP4 playlists instead of a
+// detached <video> element. This avoids Tesla pausing off-screen video
+// elements while keeping audio alive and makes seek/resume reliable.
+export function playbackHlsRaster(
+  source: CanvasSource,
+  force: boolean,
+): string | null {
+  if (!source.stremio) return null;
+  if (source.audio && source.audio !== source.video) return null;
+  if (/^(?:blob|data):/i.test(source.video)) return null;
+  let mediaURL = source.video;
+  if (mediaURL.startsWith("/")) {
+    if (typeof window === "undefined") return null;
+    mediaURL = new URL(mediaURL, window.location.origin).href;
+  } else if (!/^https?:\/\//i.test(mediaURL)) return null;
+  const service = source.service || defaultStremioService;
+  const endpoint = service.replace(/\/+$/, "") + "/hlsv2/";
+  const params = new URLSearchParams({ mediaURL });
+  params.set("videoCodecs", "h264");
+  params.set("audioCodecs", "aac");
+  params.set("maxAudioChannels", "2");
+  if (force) params.set("forceTranscoding", "1");
+  const session = Array.from(crypto.getRandomValues(new Uint8Array(16)), (n) =>
+    n.toString(16).padStart(2, "0"),
+  ).join("");
+  return endpoint + session + "/master.m3u8?" + params;
+}
+
 const probe = z.object({
   streams: z.array(
     z.object({

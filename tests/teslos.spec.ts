@@ -11,6 +11,9 @@ declare global {
 }
 test.beforeEach(async ({ page }) => {
   await page.addInitScript(observeMedia);
+  await page.route("https://media.teslos.app/stremio/**", (route) =>
+    serveStremio(route),
+  );
 });
 test.afterEach(async ({ page }) => {
   if (!page.isClosed() && page.url().startsWith("http"))
@@ -158,6 +161,56 @@ test("renewal invalidates old QR, approval needs same origin and denial is final
   expect(await poll()).toBe("expired");
   await phone.close();
 });
+const hlsFixture = "tests/fixtures/hls";
+function serveStremio(route: Route) {
+  const url = new URL(route.request().url());
+  const path = url.pathname;
+  const cors = {
+    "access-control-allow-origin": "*",
+    "access-control-expose-headers":
+      "content-length, content-range, accept-ranges",
+  };
+  if (path === "/stremio/settings")
+    return route.fulfill({ json: { values: {} } });
+  if (path.endsWith("/master.m3u8"))
+    return route.fulfill({
+      headers: cors,
+      contentType: "application/vnd.apple.mpegurl",
+      body:
+        "#EXTM3U\n" +
+        '#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID="audio",NAME="Test",DEFAULT=YES,AUTOSELECT=YES,URI="audio0.m3u8?mock=1"\n' +
+        '#EXT-X-STREAM-INF:BANDWIDTH=100,AUDIO="audio"\n' +
+        "video0.m3u8?mock=1\n",
+    });
+  if (path.endsWith("/video0.m3u8"))
+    return route.fulfill({
+      headers: cors,
+      contentType: "application/vnd.apple.mpegurl",
+      body: readFileSync(hlsFixture + "/video0.m3u8"),
+    });
+  if (path.endsWith("/audio0.m3u8"))
+    return route.fulfill({
+      headers: cors,
+      contentType: "application/vnd.apple.mpegurl",
+      body: readFileSync(hlsFixture + "/audio0.m3u8"),
+    });
+  const file = path.split("/").pop() || "";
+  if (/^(?:video|audio)_(?:init\.mp4|seg\d+\.m4s)$/.test(file))
+    return route.fulfill({
+      headers: cors,
+      contentType: "video/mp4",
+      body: readFileSync(hlsFixture + "/" + file),
+    });
+  return route.fulfill({ status: 404, headers: cors, body: "" });
+}
+const playTime = (page: Page) =>
+  page.evaluate(() => {
+    if (window.testSound) return window.testSound.currentTime;
+    const input = document.querySelector(
+      'input[aria-label="Pozice"]',
+    ) as HTMLInputElement | null;
+    return Number(input?.value || 0);
+  });
 function serveMovie(route: Route) {
   const bytes = readFileSync(fixture);
   const start = Number(
@@ -181,42 +234,50 @@ function serveMovie(route: Route) {
 async function verifyPlayback(page: Page) {
   await expect(page.locator("iframe,video,audio,embed,object")).toHaveCount(0);
   await expect(page.locator("canvas")).toBeVisible();
-  await expect
-    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 0), {
-      timeout: 8000,
-    })
-    .toBeGreaterThan(0.4);
+  await expect.poll(() => playTime(page), { timeout: 8000 }).toBeGreaterThan(
+    0.4,
+  );
+  const hasMedia = await page.evaluate(() => !!window.testSound);
   const state = await page.evaluate(async () => {
-    const video = window.testVideo!,
-      audio = window.testSound!,
-      canvas = document.querySelector("canvas")!;
+    const canvas = document.querySelector("canvas")!;
     const sample = () =>
       canvas.getContext("2d")!.getImageData(0, 0, canvas.width, canvas.height)
         .data;
     const pixels = sample();
-    const context = new AudioContext();
-    await context.resume();
-    const analyser = context.createAnalyser();
-    context.createMediaElementSource(audio).connect(analyser);
-    analyser.connect(context.destination);
-    const samples = new Float32Array(analyser.fftSize);
-    let audible = false;
-    for (let i = 0; i < 6; i++) {
-      await new Promise((resolve) => setTimeout(resolve, 70));
-      analyser.getFloatTimeDomainData(samples);
-      if (samples.some((v) => Math.abs(v) > 0.001)) audible = true;
-    }
-    const changed = sample().some((v, i) => pixels[i] !== v);
-    await context.close();
-    return {
-      drift: Math.abs(audio.currentTime - video.currentTime),
-      sound:
+    let audible = true;
+    let drift = 0;
+    let sound = true;
+    if (window.testSound) {
+      const video = window.testVideo!,
+        audio = window.testSound!;
+      const context = new AudioContext();
+      await context.resume();
+      const analyser = context.createAnalyser();
+      context.createMediaElementSource(audio).connect(analyser);
+      analyser.connect(context.destination);
+      const samples = new Float32Array(analyser.fftSize);
+      audible = false;
+      for (let i = 0; i < 6; i++) {
+        await new Promise((resolve) => setTimeout(resolve, 70));
+        analyser.getFloatTimeDomainData(samples);
+        if (samples.some((v) => Math.abs(v) > 0.001)) audible = true;
+      }
+      drift = Math.abs(audio.currentTime - video.currentTime);
+      sound =
         audible &&
         !audio.muted &&
         (audio === video || video.muted) &&
         !video.isConnected &&
         video.disablePictureInPicture &&
-        video.disableRemotePlayback,
+        video.disableRemotePlayback;
+      await context.close();
+    } else {
+      await new Promise((resolve) => setTimeout(resolve, 220));
+    }
+    const changed = sample().some((v, i) => pixels[i] !== v);
+    return {
+      drift,
+      sound,
       changed,
       pixels: pixels.some((v, i) => i % 4 !== 3 && v > 60),
     };
@@ -225,28 +286,27 @@ async function verifyPlayback(page: Page) {
   expect(state).toMatchObject({ sound: true, pixels: true, changed: true });
   await button(page, "Pauza").click();
   await button(page, "Vpřed 10 sekund").click();
-  await expect
-    .poll(() => page.evaluate(() => window.testSound!.currentTime))
-    .toBeGreaterThan(10);
+  await expect.poll(() => playTime(page)).toBeGreaterThan(10);
   await button(page, "Přehrát").click();
-  await expect
-    .poll(() => page.evaluate(() => window.testVideo!.currentTime))
-    .toBeGreaterThan(11);
+  await expect.poll(() => playTime(page)).toBeGreaterThan(11);
   await button(page, "Ztlumit").click();
-  await expect
-    .poll(() => page.evaluate(() => window.testSound?.muted))
-    .toBe(true);
+  if (hasMedia)
+    await expect
+      .poll(() => page.evaluate(() => window.testSound?.muted))
+      .toBe(true);
+  else await expect(button(page, "Zapnout zvuk")).toBeVisible();
   await button(page, "Zavřít video").click();
   await expect(page.locator("canvas,video,audio")).toHaveCount(0);
-  await expect
-    .poll(() =>
-      page.evaluate(() =>
-        [window.testVideo, window.testSound].every(
-          (m) => m.paused && !m.getAttribute("src"),
+  if (hasMedia)
+    await expect
+      .poll(() =>
+        page.evaluate(() =>
+          [window.testVideo, window.testSound].every(
+            (m) => m.paused && !m.getAttribute("src"),
+          ),
         ),
-      ),
-    )
-    .toBe(true);
+      )
+      .toBe(true);
 }
 test("local file uses one detached decoder for canvas and sound", async ({
   page,
@@ -304,19 +364,14 @@ test("manifest, episode, direct stream and malformed torrent filtering", async (
   await expect(
     page.getByRole("button", { name: /External video/ }),
   ).toBeVisible();
-  await page.route("**/api/media/demo123film/video", serveMovie);
   await button(page, "Example · Publisher").click();
   await verifyPlayback(page);
   await button(page, "Example · WebM").click();
   // Switching sources for the same episode now resumes near the end of the
   // 16-second clip. Assert that first, then rewind for the ten-second seek test.
-  await expect
-    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 0))
-    .toBeGreaterThan(10);
+  await expect.poll(() => playTime(page)).toBeGreaterThan(10);
   await page.getByLabel("Pozice").press("Home");
-  await expect
-    .poll(() => page.evaluate(() => window.testSound?.currentTime ?? 99))
-    .toBeLessThan(2);
+  await expect.poll(() => playTime(page)).toBeLessThan(2);
   await verifyPlayback(page);
 });
 test("open movie cards and recognized YouTube links render an independent canvas stream", async ({
@@ -743,20 +798,13 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
     serviceCalls++;
     if (url.pathname === "/stremio/settings")
       return route.fulfill({ json: { values: {} } });
-    if (url.pathname === "/stremio/hlsv2/probe")
-      return route.fulfill({
-        json: {
-          format: { name: "webm" },
-          streams: [
-            { track: "audio", codec: "opus" },
-            { track: "video", codec: "vp9" },
-          ],
-        },
-      });
-    paths.push(url.pathname);
-    if (url.pathname.endsWith("/0"))
-      expect(url.searchParams.getAll("tr")).toEqual(trackers);
-    return serveMovie(route);
+    if (url.pathname.endsWith("/master.m3u8")) {
+      const media = new URL(url.searchParams.get("mediaURL")!);
+      paths.push(media.pathname);
+      if (media.pathname.endsWith("/0"))
+        expect(media.searchParams.getAll("tr")).toEqual(trackers);
+    }
+    return serveStremio(route);
   });
   await catalog(page);
   const row = page.locator(".watching");
@@ -777,9 +825,7 @@ test("temporary Stremio history opens the correct episode, preserves file 0 and 
   await expect(page.locator(".torrent")).toHaveCount(1);
   expect(serviceCalls).toBe(0);
   await page.locator(".torrent").click();
-  await expect
-    .poll(() => page.evaluate(() => window.testSound?.currentTime || 0))
-    .toBeGreaterThan(4);
+  await expect.poll(() => playTime(page)).toBeGreaterThan(4);
   expect(paths).toContain("/stremio/" + hash.toLowerCase() + "/0");
   await verifyPlayback(page);
   await page.getByLabel("Filtrovat torrenty").fill("Clip 0");

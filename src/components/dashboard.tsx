@@ -349,6 +349,7 @@ export function Dashboard({
       )?.position;
       playCanvas({
         ...source,
+        stremio: true,
         resumeAt,
         logo:
           movie.logo ||
@@ -374,7 +375,8 @@ export function Dashboard({
       select(m);
       window.scrollTo(0, 0);
     },
-    play: playCanvas,
+    play: (source: CanvasSource) =>
+      playCanvas({ ...source, stremio: true }),
     playYoutube: (source: Source, movie: Movie, videoId: string) => {
       void playYouTubeSource(source, "stremio", { movie, videoId });
     },
@@ -639,7 +641,7 @@ export function Dashboard({
               }}
             />
           ) : (
-            <OwnVideo requestedTitle={requestedTitle} play={actions.play} />
+            <OwnVideo requestedTitle={requestedTitle} play={playCanvas} />
           )}
         </Modal>
       )}

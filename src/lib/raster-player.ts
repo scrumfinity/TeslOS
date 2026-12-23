@@ -163,10 +163,14 @@ function errorNamed(name: string) {
   return error;
 }
 
+export type RasterPlayback =
+  | ({ kind: "tracks" } & RasterMedia)
+  | { kind: "hls"; masterUrl: string; duration?: number };
+
 export function createRasterPlayer(
   canvas: HTMLCanvasElement,
   source: CanvasSource,
-  raster: RasterMedia,
+  raster: RasterPlayback,
   position: { current: number | undefined },
   events: Events,
 ) {
@@ -181,7 +185,8 @@ export function createRasterPlayer(
   let finished = false;
   let generation = 0;
   let clock = 0;
-  let duration = raster.duration || 0;
+  let duration =
+    raster.kind === "tracks" ? raster.duration || 0 : raster.duration || 0;
   let workerEnded = false;
   let workletReady = false;
   let firstFrame = false;
@@ -475,7 +480,7 @@ export function createRasterPlayer(
         outputChannelCount: [2],
         channelCount: 2,
         channelCountMode: "explicit",
-        processorOptions: { startTime: 0 },
+        processorOptions: { startTime: clock },
       });
       gain = context.createGain();
       gain.gain.value = muted ? 0 : volume;
@@ -597,7 +602,7 @@ export function createRasterPlayer(
       const message = event.data;
       if (!message) return;
       if (message.type === "meta") {
-        duration = duration || message.duration || 0;
+        duration = Math.max(duration, message.duration || 0);
         videoWidth = message.video?.width || 0;
         videoHeight = message.video?.height || 0;
         if (message.audio?.sampleRate)
@@ -609,10 +614,6 @@ export function createRasterPlayer(
         events.seekable(!!duration);
         events.progress(0.3);
         ready = true;
-        if (resume > 0) {
-          events.time(resume);
-          resume = 0;
-        }
         if (wantPlay) void play();
         else {
           events.waiting(false);
@@ -664,13 +665,23 @@ export function createRasterPlayer(
       if (disposed || current !== workerGeneration) return;
       fail(new Error("worker"));
     };
-    next.postMessage({
-      type: "start",
-      video: raster.video,
-      audio: raster.audio,
-      duration: raster.duration,
-      startAt,
-    });
+    if (raster.kind === "hls") {
+      next.postMessage({
+        type: "start",
+        mode: "hls",
+        masterUrl: raster.masterUrl,
+        duration: raster.duration || 0,
+        startAt,
+      });
+    } else {
+      next.postMessage({
+        type: "start",
+        video: raster.video,
+        audio: raster.audio,
+        duration: raster.duration,
+        startAt,
+      });
+    }
   }
 
   const timer = setInterval(() => {
@@ -723,7 +734,10 @@ export function createRasterPlayer(
 
   events.waiting(true);
   events.progress(0.05);
-  startWorker(0);
+  const initialStart = resume;
+  if (initialStart > 0) events.time(initialStart);
+  resume = 0;
+  startWorker(initialStart);
 
   return {
     dispose,

@@ -77,6 +77,7 @@ export type CanvasSource = Source & {
   video: string;
   raster?: RasterMedia;
   theme?: "youtube" | "stremio";
+  stremio?: boolean;
   logo?: string | null;
   artwork?: string | null;
   service?: string;

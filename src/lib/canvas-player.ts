@@ -1,7 +1,12 @@
 import type { CanvasSource } from "./media";
 import { canvasOutput } from "./canvas-output";
 import { attachStream, type TrackEvents } from "./media-stream";
-import { NoAudioError, playbackRaster, playbackUrl } from "./playback";
+import {
+  NoAudioError,
+  playbackHlsRaster,
+  playbackRaster,
+  playbackUrl,
+} from "./playback";
 import { createRasterPlayer } from "./raster-player";
 
 export type Events = Omit<TrackEvents, "fail"> & {
@@ -37,7 +42,22 @@ export function createPlayer(
 ) {
   const raster = playbackRaster(source);
   if (raster)
-    return createRasterPlayer(canvas, source, raster, position, events);
+    return createRasterPlayer(
+      canvas,
+      source,
+      { kind: "tracks", ...raster },
+      position,
+      events,
+    );
+  const hls = playbackHlsRaster(source, force);
+  if (hls)
+    return createRasterPlayer(
+      canvas,
+      source,
+      { kind: "hls", masterUrl: hls },
+      position,
+      events,
+    );
   const controller = new AbortController();
   const { signal } = controller;
   // Native decoding (including platform hardware codecs) with no DOM video,
